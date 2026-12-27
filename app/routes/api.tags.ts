@@ -13,17 +13,20 @@ import {
   buildTagIndex,
   getStorage,
 } from "~/lib/content-engine";
+import { publicGalleryList } from "~/lib/content-engine/indexer";
+import { readContentIndex, buildPhotoCacheFromIndex } from "~/lib/content-engine/content-index";
+import { withoutComplexFactsArchive } from "~/lib/complex-facts/config";
 
 export async function loader({ context }: LoaderFunctionArgs) {
   const storage = getStorage(context);
   
   try {
     const [galleries, posts] = await Promise.all([
-      scanGalleries(storage),
-      scanBlog(storage),
+      readContentIndex(storage).then(index => scanGalleries(storage, buildPhotoCacheFromIndex(index))),
+      scanBlog(storage).then((posts) => withoutComplexFactsArchive(posts, context)),
     ]);
     
-    const tags = buildTagIndex(galleries, posts);
+    const tags = buildTagIndex(publicGalleryList(galleries), posts);
     
     return json({ tags }, {
       headers: {

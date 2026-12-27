@@ -5,8 +5,8 @@
  * Generates the full content index (index.json).
  */
 
-import type { ContentIndex, StorageAdapter } from "./types";
-import { scanGalleries } from "./gallery-scanner";
+import type { ContentIndex, Gallery, StorageAdapter } from "./types";
+import { scanGalleries, type PhotoCache } from "./gallery-scanner";
 import {
   scanBlog,
   scanBlogPost,
@@ -16,20 +16,37 @@ import {
 import { buildTagIndex } from "./tag-indexer";
 import { sortByDateDesc } from "./utils";
 
+/** Share the same visible content between the public counts, tags and listings. */
+export function publicGalleryList(galleries: Gallery[]): Gallery[] {
+  return galleries
+    .filter((gallery) => !gallery.private && !gallery.password)
+    .map(({ classificationHint, password, photos, cover, ...gallery }) => {
+      const shown = photos.filter((photo) => !photo.hidden);
+      const coverIsHidden = cover && photos.some((photo) => photo.hidden && photo.path === cover);
+      return {
+        ...gallery,
+        cover: coverIsHidden ? shown[0]?.path : cover,
+        photos: shown,
+        photoCount: shown.length,
+      };
+    });
+}
+
 /**
  * Generate the complete content index
  */
 export async function generateContentIndex(
-  storage: StorageAdapter
+  storage: StorageAdapter,
+  photoCache?: PhotoCache,
 ): Promise<ContentIndex> {
   // Scan all content
   const [allGalleries, allPosts] = await Promise.all([
-    scanGalleries(storage),
+    scanGalleries(storage, photoCache),
     scanBlog(storage),
   ]);
 
   // Filter for public content
-  const publicGalleries = allGalleries.filter((g) => !g.private);
+  const publicGalleries = publicGalleryList(allGalleries);
   const publishedPosts = filterPublishedPosts(allPosts);
 
   // Sort by date (most recent first)
@@ -37,11 +54,11 @@ export async function generateContentIndex(
   const sortedPosts = sortByDateDesc(publishedPosts);
 
   // Build tag index
-  const tags = buildTagIndex(allGalleries, allPosts);
+  const tags = buildTagIndex(publicGalleries, publishedPosts);
 
   // Calculate stats
-  const totalPhotos = allGalleries.reduce(
-    (sum, gallery) => sum + gallery.photos.filter((p) => !p.hidden).length,
+  const totalPhotos = publicGalleries.reduce(
+    (sum, gallery) => sum + gallery.photos.length,
     0
   );
 

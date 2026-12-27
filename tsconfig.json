@@ -9,7 +9,7 @@
   ],
   "compilerOptions": {
     "lib": ["DOM", "DOM.Iterable", "ES2022"],
-    "types": ["@cloudflare/workers-types", "vite/client"],
+    "types": ["@cloudflare/workers-types", "vite/client", "bun-types/test", "bun-types/bun", "bun-types/bun.ns"],
     "isolatedModules": true,
     "esModuleInterop": true,
     "jsx": "react-jsx",

@@ -7,13 +7,26 @@
 
 import { json } from "@remix-run/cloudflare";
 import type { LoaderFunctionArgs } from "@remix-run/cloudflare";
-import { generateContentIndex, getStorage } from "~/lib/content-engine";
+import { buildTagIndex, generateContentIndex, getStorage } from "~/lib/content-engine";
+import { readContentIndex, buildPhotoCacheFromIndex } from "~/lib/content-engine/content-index";
+import { withoutComplexFactsArchive } from "~/lib/complex-facts/config";
 
 export async function loader({ context }: LoaderFunctionArgs) {
   const storage = getStorage(context);
   
   try {
-    const index = await generateContentIndex(storage);
+    // Avoid re-reading the image bytes of every gallery to filter the blog.
+    const cache = buildPhotoCacheFromIndex(await readContentIndex(storage));
+    const fullIndex = await generateContentIndex(storage, cache);
+    // Complex Facts archive posts live on facts.victoriano.me, not here.
+    const posts = withoutComplexFactsArchive(fullIndex.posts, context);
+    const tags = posts.length === fullIndex.posts.length
+      ? fullIndex.tags
+      : buildTagIndex(fullIndex.galleries, posts);
+    const index = {
+      ...fullIndex, posts, tags,
+      stats: { ...fullIndex.stats, totalPosts: posts.length, totalTags: tags.length },
+    };
     
     return json(index, {
       headers: {

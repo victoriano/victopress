@@ -324,6 +324,7 @@ export interface PostFrontmatter {
 
 export interface BlogPostTranslation {
   locale: Locale;
+  cover?: string;
   title: string;
   description?: string;
   content: string;

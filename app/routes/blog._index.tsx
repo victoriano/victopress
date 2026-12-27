@@ -5,6 +5,7 @@
  * Displays all published blog posts with sidebar layout
  */
 
+import { withoutComplexFactsArchive } from "~/lib/complex-facts/config";
 import type { MetaFunction, LoaderFunctionArgs } from "@remix-run/cloudflare";
 import { useLoaderData, Link } from "@remix-run/react";
 import { json } from "@remix-run/cloudflare";
@@ -42,7 +43,7 @@ export async function loader({ context, request, params }: LoaderFunctionArgs) {
   const locale = requireRouteLocale(request, params.locale, siteLanguages);
 
   const [allPosts, navigation] = await Promise.all([
-    loadHeadlessBlogPosts(storage),
+    loadHeadlessBlogPosts(storage).then((posts) => withoutComplexFactsArchive(posts, context)),
     getNavigationFromIndex(storage, locale),
   ]);
 

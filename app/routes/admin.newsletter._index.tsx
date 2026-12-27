@@ -43,6 +43,7 @@ import {
 } from "~/lib/newsletter/subscriber-store.server";
 import type { NewsletterSubscriberInteractions } from "~/lib/newsletter/types";
 import { checkAdminAuth, getAdminUser } from "~/utils/admin-auth";
+import { withoutComplexFactsArchive } from "~/lib/complex-facts/config";
 
 export const meta: MetaFunction = () => [
   { title: "Newsletter — VictoPress" },
@@ -132,7 +133,7 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     ]),
   );
   const config = resolveNewsletterConfig(context, request);
-  const posts = contentIndex.posts
+  const posts = withoutComplexFactsArchive(contentIndex.posts, context)
     .filter((post) => !post.draft)
     .sort((left, right) =>
       new Date(right.date || 0).getTime() - new Date(left.date || 0).getTime()
@@ -282,7 +283,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
 
   try {
     const storage = getStorage(context, request);
-    const posts = await scanBlog(storage);
+    const posts = withoutComplexFactsArchive(await scanBlog(storage), context);
     const headlessPost = buildHeadlessBlogPost(
       posts,
       postSlug,

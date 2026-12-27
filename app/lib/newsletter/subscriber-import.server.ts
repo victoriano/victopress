@@ -124,7 +124,10 @@ function parseCsvRows(input: string): string[][] {
   return rows;
 }
 
-function csvRecords(input: string): CsvRecord[] {
+function csvRecords(
+  input: string,
+  requiredHeaders: readonly string[] = REQUIRED_HEADERS,
+): CsvRecord[] {
   const rows = parseCsvRows(input);
   const rawHeaders = rows.shift();
   if (!rawHeaders) {
@@ -140,7 +143,7 @@ function csvRecords(input: string): CsvRecord[] {
       "The CSV contains empty or duplicated column names.",
     );
   }
-  const missingHeaders = REQUIRED_HEADERS.filter(
+  const missingHeaders = requiredHeaders.filter(
     (header) => !normalizedHeaders.includes(normalizeHeader(header)),
   );
   if (missingHeaders.length > 0) {
@@ -165,6 +168,17 @@ function csvRecords(input: string): CsvRecord[] {
       ]),
     );
   });
+}
+
+/**
+ * Parse a CSV with the same limits and validation as the Substack import but
+ * a caller-defined set of required columns. Keys are lower-cased headers.
+ */
+export function parseNewsletterCsvRecords(
+  input: string,
+  requiredHeaders: readonly string[],
+): CsvRecord[] {
+  return csvRecords(input, requiredHeaders);
 }
 
 function value(record: CsvRecord, header: string): string {

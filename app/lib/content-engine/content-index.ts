@@ -408,7 +408,7 @@ export async function writeContentIndex(storage: StorageAdapter, index: ContentI
  * Build a PhotoCache from existing index data
  * This allows reusing EXIF data for unchanged files
  */
-function buildPhotoCacheFromIndex(existingIndex: ContentIndex | null): PhotoCache {
+export function buildPhotoCacheFromIndex(existingIndex: ContentIndex | null): PhotoCache {
   const cache: PhotoCache = new Map();
   
   if (!existingIndex?.galleryData) {

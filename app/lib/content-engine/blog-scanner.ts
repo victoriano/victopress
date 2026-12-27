@@ -63,11 +63,12 @@ export function normalizeBlogSlug(slug: string): string | null {
 export async function scanBlogPost(
   storage: StorageAdapter,
   slug: string,
+  root: string = BLOG_PATH,
 ): Promise<BlogPost | null> {
   const normalizedSlug = normalizeBlogSlug(slug);
   if (!normalizedSlug) return null;
 
-  const folderPath = `${BLOG_PATH}/${normalizedSlug}`;
+  const folderPath = `${root}/${normalizedSlug}`;
   const localizedFiles = SUPPORTED_LOCALES.map((locale) => ({
     locale,
     name: `index.${locale}.md`,
@@ -128,11 +129,12 @@ export async function scanBlogPost(
       mainMarkdownFile,
       markdownFiles,
       items,
+      root,
     );
   }
 
   // Support the original flat blog/<slug>.md layout without a recursive scan.
-  const rootItems = await storage.list(BLOG_PATH);
+  const rootItems = await storage.list(root);
   const flatFile = rootItems.find(
     (item) =>
       !item.isDirectory &&
@@ -153,12 +155,15 @@ export async function scanBlogPost(
 /**
  * Scan all blog posts in the content folder
  */
-export async function scanBlog(storage: StorageAdapter): Promise<BlogPost[]> {
+export async function scanBlog(
+  storage: StorageAdapter,
+  root: string = BLOG_PATH,
+): Promise<BlogPost[]> {
   const posts: BlogPost[] = [];
 
   // Scan recursively so imported posts can preserve historical paths such as
   // /blog/2021/10/3/post-slug while remaining editable in the CMS.
-  const items = await storage.listRecursive(BLOG_PATH);
+  const items = await storage.listRecursive(root);
   const markdownFiles = items.filter(
     (item) => !item.isDirectory && isMarkdownFile(item.name)
   );
@@ -166,14 +171,14 @@ export async function scanBlog(storage: StorageAdapter): Promise<BlogPost[]> {
 
   for (const file of markdownFiles) {
     const slash = file.path.lastIndexOf("/");
-    const directory = slash >= 0 ? file.path.slice(0, slash) : BLOG_PATH;
+    const directory = slash >= 0 ? file.path.slice(0, slash) : root;
     const directoryFiles = filesByDirectory.get(directory) || [];
     directoryFiles.push(file);
     filesByDirectory.set(directory, directoryFiles);
   }
 
   for (const [directory, files] of filesByDirectory) {
-    if (directory === BLOG_PATH) {
+    if (directory === root) {
       for (const file of files.filter((candidate) => !localeFromVariantFilename(candidate.name))) {
         const variants = files.filter((candidate) =>
           localizedVariantBelongsTo(candidate.name, file.name),
@@ -187,7 +192,7 @@ export async function scanBlog(storage: StorageAdapter): Promise<BlogPost[]> {
     const mainMdFile = findMainMarkdownFile(files);
     if (!mainMdFile) continue;
 
-    const post = await scanBlogFolder(storage, directory, mainMdFile, files, items);
+    const post = await scanBlogFolder(storage, directory, mainMdFile, files, items, root);
     if (post) posts.push(post);
   }
 
@@ -202,9 +207,10 @@ async function scanBlogFolder(
   folderPath: string,
   mainMdFile: FileInfo,
   markdownFiles: FileInfo[],
-  allItems: FileInfo[]
+  allItems: FileInfo[],
+  root: string = BLOG_PATH,
 ): Promise<BlogPost | null> {
-  const defaultSlug = folderPath.slice(`${BLOG_PATH}/`.length);
+  const defaultSlug = folderPath.slice(`${root}/`.length);
 
   // Find images in the folder
   const images = allItems
@@ -285,6 +291,7 @@ function translationFromPost(post: BlogPost, locale: Locale, path = post.path): 
   return {
     locale,
     title: post.title,
+    cover: post.cover,
     description: post.description,
     content: post.content,
     excerpt: post.excerpt || post.description || "",

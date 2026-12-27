@@ -14,6 +14,28 @@ import type { LoaderFunctionArgs } from "@remix-run/cloudflare";
 import { isImageFile, getStorage } from "~/lib/content-engine";
 import { detectImageContentType } from "~/lib/image-content-type";
 import { resolveImageAsset } from "~/lib/image-delivery.server";
+import { getIssueStorage } from "~/lib/complex-facts/asset-storage.server";
+import { isComplexFactsContentPath } from "~/lib/complex-facts/config";
+import { isPublishedComplexFactsAsset } from "~/lib/complex-facts/content.server";
+import { requireAdminUser } from "~/utils/admin-auth";
+
+// Complex Facts charts may be SVG. Treat them as untrusted documents: no
+// scripts, no external loads, sandboxed if opened directly.
+const COMPLEX_FACTS_ASSET_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+
+async function complexFactsAssetAccess(
+  storage: ReturnType<typeof getStorage>,
+  path: string,
+  request: Request,
+  context: unknown,
+): Promise<"published" | "preview" | "denied"> {
+  if (await isPublishedComplexFactsAsset(storage, path)) return "published";
+  try {
+    return (await requireAdminUser(request, context as never)) ? "preview" : "denied";
+  } catch {
+    return "denied";
+  }
+}
 
 type RuntimeCacheContext = {
   cloudflare?: {
@@ -75,6 +97,10 @@ export async function loader({ params, context, request }: LoaderFunctionArgs) {
   // Security: only serve image files
   if (!isImageFile(filename)) {
     return new Response("Forbidden", { status: 403 });
+  }
+
+  if (isComplexFactsContentPath(decodedPath)) {
+    return serveComplexFactsAsset(decodedPath, request, context);
   }
 
   try {
@@ -175,6 +201,41 @@ export async function loader({ params, context, request }: LoaderFunctionArgs) {
     return response;
   } catch (error) {
     console.error("Failed to serve image:", decodedPath, error);
+    return new Response("Not Found", { status: 404 });
+  }
+}
+
+/**
+ * Complex Facts assets are only public once their issue is published. They
+ * skip the immutable edge cache so unpublishing takes effect within minutes.
+ */
+async function serveComplexFactsAsset(
+  path: string,
+  request: Request,
+  context: unknown,
+): Promise<Response> {
+  try {
+    const storage = getIssueStorage(context as never, request);
+    const access = await complexFactsAssetAccess(storage, path, request, context);
+    if (access === "denied") return new Response("Not Found", { status: 404 });
+    const asset = await resolveImageAsset(storage, path, null);
+    if (!asset) return new Response("Not Found", { status: 404 });
+    const filename = asset.path.split("/").pop() || asset.path;
+    const cacheControl = access === "published"
+      ? "public, max-age=300"
+      : "private, no-store, max-age=0";
+    return new Response(asset.buffer, {
+      headers: {
+        "Content-Type": detectImageContentType(asset.buffer, filename),
+        "Cache-Control": cacheControl,
+        "Cloudflare-CDN-Cache-Control": cacheControl,
+        "Content-Security-Policy": COMPLEX_FACTS_ASSET_CSP,
+        "X-Content-Type-Options": "nosniff",
+        ...(access === "preview" ? { "X-Robots-Tag": "noindex, nofollow" } : {}),
+      },
+    });
+  } catch (error) {
+    console.error("Failed to serve Complex Facts asset:", path, error);
     return new Response("Not Found", { status: 404 });
   }
 }

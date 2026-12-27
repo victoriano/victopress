@@ -71,6 +71,9 @@ export function AdminLayout({ children, username, isDemoMode = false }: AdminLay
             <AdminNavLink to="/admin/newsletter" icon={<NewsletterIcon />}>
               Newsletter
             </AdminNavLink>
+            <AdminNavLink to="/admin/complex-facts" icon={<NewsletterIcon />}>
+              Complex Facts
+            </AdminNavLink>
             <AdminNavLink to="/admin/pages" icon={<PageIcon />}>
               Pages
             </AdminNavLink>

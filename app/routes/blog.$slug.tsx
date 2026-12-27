@@ -5,6 +5,7 @@
  * Displays a single blog post with sidebar layout
  */
 
+import { isComplexFactsArchiveBlogSlug, isComplexFactsArchiveSeparated } from "~/lib/complex-facts/config";
 import type { MetaFunction, LoaderFunctionArgs } from "@remix-run/cloudflare";
 import { useLoaderData } from "@remix-run/react";
 import { json } from "@remix-run/cloudflare";
@@ -61,7 +62,10 @@ export async function loader({ params, context, request }: LoaderFunctionArgs) {
     getNavigationFromIndex(storage, locale),
   ]);
 
-  if (!rawPost || rawPost.draft) {
+  if (
+    !rawPost || rawPost.draft ||
+    (isComplexFactsArchiveSeparated(context) && isComplexFactsArchiveBlogSlug(rawPost.slug))
+  ) {
     throw new Response(locale === "es" ? "Artículo no encontrado" : "Post not found", { status: 404 });
   }
 

@@ -58,8 +58,17 @@ export default defineConfig({
     exclude: ["@cf-wasm/photon"],
   },
   ssr: {
-    external: ["@cf-wasm/photon"],
+    // cloudflare:sockets is a Workers runtime module (SES SMTP adapter). It
+    // stays an import in build/server and is resolved by Pages at runtime.
+    external: ["@cf-wasm/photon", "cloudflare:sockets"],
     noExternal: [],
+  },
+  // ssr.external alone does not stop Rollup from resolving a "cloudflare:"
+  // specifier, so it is also external for Rollup. Only server code imports it.
+  build: {
+    rollupOptions: {
+      external: ["cloudflare:sockets"],
+    },
   },
   plugins: [
     remixCloudflareDevProxy({

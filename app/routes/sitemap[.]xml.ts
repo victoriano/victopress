@@ -5,6 +5,7 @@
  * Includes all public galleries, photos, and blog posts.
  */
 
+import { withoutComplexFactsArchive } from "~/lib/complex-facts/config";
 import type { LoaderFunctionArgs } from "@remix-run/cloudflare";
 import {
   filterPublishedPosts,
@@ -74,7 +75,9 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
 
   const [allGalleries, allPosts, allPages] = await Promise.all([
     getAllGalleriesFromIndex(storage),
-    blogLivesHere ? scanBlog(storage) : Promise.resolve([]),
+    blogLivesHere
+      ? scanBlog(storage).then((posts) => withoutComplexFactsArchive(posts, context))
+      : Promise.resolve([]),
     scanPages(storage),
   ]);
 

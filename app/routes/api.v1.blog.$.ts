@@ -1,3 +1,4 @@
+import { withoutComplexFactsArchive } from "~/lib/complex-facts/config";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/cloudflare";
 import { getStorage } from "~/lib/content-engine";
 import {
@@ -40,7 +41,7 @@ export async function loader({ context, params, request }: LoaderFunctionArgs) {
   try {
     const storage = getStorage(context, request);
     const [posts, siteLanguages] = await Promise.all([
-      loadHeadlessBlogPosts(storage),
+      loadHeadlessBlogPosts(storage).then((posts) => withoutComplexFactsArchive(posts, context)),
       readSiteLanguageSettings(storage),
     ]);
     const locale = requestLocale(request, siteLanguages);
