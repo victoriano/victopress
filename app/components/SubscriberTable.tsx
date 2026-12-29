@@ -40,6 +40,7 @@ function CompactSubscriptions({ row }: { row: DirectoryContact }) {
           <div><dt className="inline">Baja </dt><dd className="inline">{readerDate(member.unsubscribedAt, "sin fecha")}</dd></div>}
         {member.list === "facts" &&
           <div><dt className="inline">Permiso de aperturas </dt><dd className="inline">{member.openTracking === "granted" ? "Sí" : "No"}</dd></div>}
+        {member.status !== "pending" && <div><dt className="inline">Confirmación </dt><dd className="inline">{member.confirmation}</dd></div>}
         <div className="[overflow-wrap:anywhere]"><dt className="sr-only">Origen</dt><dd>{member.source}</dd></div>
       </dl>
     </div>)}
@@ -55,6 +56,7 @@ const columns = [
   { title: "Permiso de aperturas", render: (m: Membership) => m.list === "facts"
     ? (m.openTracking === "granted" ? "Sí" : "No")
     : <span aria-label="El blog no registra este permiso" title="El blog no registra este permiso">Sin dato</span> },
+  { title: "Confirmación", render: (m: Membership) => m.confirmation },
   { title: "Origen", render: (m: Membership) => <span className="block max-w-[13rem] truncate" title={m.source}>{m.source}</span> },
 ];
 

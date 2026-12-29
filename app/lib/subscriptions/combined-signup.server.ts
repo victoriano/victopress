@@ -450,6 +450,7 @@ export async function confirmCombinedToken(options: {
     const confirmed: ComplexFactsSubscriber = {
       ...current,
       status: "active",
+      confirmationMethod: "reader",
       confirmedAt: nowIso,
       updatedAt: nowIso,
       ...(list === "facts"

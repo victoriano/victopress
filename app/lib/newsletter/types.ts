@@ -59,6 +59,8 @@ export interface NewsletterSubscriber {
   /** Old records predate the distinction between individual and joint requests. */
   confirmationFlow?: "single" | "combined";
   confirmedAt?: string;
+  confirmationMethod?: "manual" | "reader" | "imported";
+  manualConfirmations?: Array<{at: string; actor: string; list: "blog" | "facts"; reason: "direct-request"}>;
   unsubscribedAt?: string;
   /** A fresh signup after removal must not inherit a prior import or confirmation. */
   lastRemovalAt?: string;

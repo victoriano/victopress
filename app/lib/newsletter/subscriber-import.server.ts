@@ -421,6 +421,7 @@ export async function importNewsletterSubscriberCsv(options: {
           status === "active" && existing?.status === "pending"
             ? undefined
             : existing?.confirmationSentAt,
+        ...(!existing || existing.status === "pending" ? { confirmationMethod: "imported" as const } : {}),
         confirmedAt:
           status === "active"
             ? existing?.confirmedAt || signupAt

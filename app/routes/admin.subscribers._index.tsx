@@ -3,6 +3,7 @@ import { json } from "@remix-run/cloudflare";
 import { Form, Link, useActionData, useLoaderData, useNavigation } from "@remix-run/react";
 import { useState } from "react";
 import { AdminLayout } from "~/components/AdminLayout";
+import { methods } from "~/lib/newsletter/confirmation";
 import { SubscriberTable } from "~/components/SubscriberTable";
 import { READER_HEADERS } from "~/lib/complex-facts/reader-admin";
 import { getStorage } from "~/lib/content-engine";
@@ -60,7 +61,7 @@ type Filters = ReturnType<typeof directoryFilters>;
 
 function DirectoryFilters({ filters }: { filters: Filters }) {
   const [list, setList] = useState(filters.list);
-  const hasFilters = Boolean(filters.q || filters.list || filters.locale || filters.status || filters.tracking);
+  const hasFilters = Boolean(filters.q || filters.list || filters.locale || filters.status || filters.tracking || filters.method);
   const [expanded, setExpanded] = useState(hasFilters);
   return (
     <>
@@ -72,7 +73,7 @@ function DirectoryFilters({ filters }: { filters: Filters }) {
     </button>
     <Form method="get" action="/admin/subscribers" role="search"
       id="directory-filters"
-      className={`mt-4 ${expanded ? "grid" : "hidden"} grid-cols-2 items-end gap-3 sm:mt-6 sm:grid sm:grid-cols-3 xl:grid-cols-[minmax(12rem,2fr)_1.2fr_1fr_0.85fr_1.2fr_auto]`}>
+      className={`mt-4 ${expanded ? "grid" : "hidden"} grid-cols-2 items-end gap-3 sm:mt-6 sm:grid sm:grid-cols-3 xl:grid-cols-[minmax(11rem,2fr)_1.2fr_1fr_0.85fr_1.2fr_1.2fr_auto]`}>
       <label className="col-span-2 min-w-0 sm:col-span-1">
         <span className={label}>Buscar</span>
         <span className="relative block">
@@ -117,6 +118,13 @@ function DirectoryFilters({ filters }: { filters: Filters }) {
           <option value="">Todos</option>
           <option value="granted">Con permiso</option>
           <option value="denied">Sin permiso</option>
+        </select>
+      </label>
+      <label className="min-w-0">
+        <span className={label}>Confirmación</span>
+        <select name="method" className={field} defaultValue={filters.method}>
+          <option value="">Todas</option>
+          {Object.entries(methods).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
         </select>
       </label>
       <div className="col-span-2 flex items-center gap-3 sm:col-span-1">

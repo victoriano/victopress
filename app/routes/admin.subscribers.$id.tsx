@@ -18,7 +18,9 @@ import {
 } from "~/lib/complex-facts/manage.server";
 import { hasOpenTrackingConsent } from "~/lib/complex-facts/settings.server";
 import { READER_HEADERS, READER_STATUS, readerDate } from "~/lib/complex-facts/reader-admin";
-import { checkAdminAuth, requireAdminUser } from "~/utils/admin-auth";
+import { confirmationDetails, manualConfirmation } from "~/lib/newsletter/manual-confirmation.server";
+import { confirmationLabel } from "~/lib/newsletter/confirmation";
+import { requireAdminUser } from "~/utils/admin-auth";
 
 export const headers = () => READER_HEADERS;
 
@@ -50,6 +52,8 @@ export async function loader({ request, context, params }: LoaderFunctionArgs) {
       blog,
       reader: reader ? {
         ...complexFactsReaderRow(reader),
+        ...await confirmationDetails(reader),
+        confirmation: confirmationLabel(reader, "facts"),
         openTrackingUpdatedAt: reader.openTrackingUpdatedAt || null,
         localeUpdatedAt: reader.localeUpdatedAt || null,
       } : null,
@@ -60,7 +64,7 @@ export async function loader({ request, context, params }: LoaderFunctionArgs) {
 }
 
 export async function action({ request, context, params }: ActionFunctionArgs) {
-  await checkAdminAuth(request, context);
+  const actor = await requireAdminUser(request, context);
   if (request.method !== "POST" || request.headers.get("Origin") !== new URL(request.url).origin) {
     throw new Response("Forbidden", { status: 403, headers: READER_HEADERS });
   }
@@ -68,6 +72,10 @@ export async function action({ request, context, params }: ActionFunctionArgs) {
   const storage = getStorage(context, request);
   const form = await request.formData();
   const intent = form.get("intent");
+  if (intent === "confirm-manually") {
+    const { message, status } = await manualConfirmation(storage, params.id, actor, form);
+    return json({ message }, { status, headers: READER_HEADERS });
+  }
   if (intent === "update-subscriber-name") {
     const name = form.get("name");
     if (typeof name !== "string" || name.trim().length > 200) {
@@ -100,6 +108,37 @@ export async function action({ request, context, params }: ActionFunctionArgs) {
 const button =
   "px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-700 text-sm disabled:opacity-50";
 
+function Confirmation({ row, list, busy }: {
+  row: { revision: string; status: string; confirmation: string; manualHistory: {at: string; actor: string}[] };
+  list: "blog" | "facts"; busy: boolean;
+}) {
+  const title = list === "blog" ? "Blog personal" : "Complex Facts";
+  return <div className="mt-4 rounded-xl border border-gray-200 dark:border-gray-700 p-4 text-sm">
+    {row.status === "pending" ? (
+      <Form method="post" key={row.revision} className="space-y-3">
+        <input type="hidden" name="intent" value="confirm-manually" />
+        <input type="hidden" name="list" value={list} />
+        <input type="hidden" name="revision" value={list + "." + row.revision} />
+        <p className="font-semibold">Confirmar manualmente · {title}</p>
+        <p>Se guardarán tu usuario y la fecha. Solo se activará esta lista. No se enviará ningún correo.</p>
+        <label className="flex items-start gap-2">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" name="requested" value="yes" required />
+          El lector me ha pedido directamente que confirme su suscripción a {title}.
+        </label>
+        <button type="submit" className={button} disabled={busy}>Confirmar manualmente en {title}</button>
+      </Form>
+    ) : <p>Confirmación · <strong>{row.confirmation}</strong></p>}
+    {row.manualHistory.length > 0 && <div className="mt-3 [overflow-wrap:anywhere]">
+      <h3 className="font-semibold">Historial de confirmaciones manuales</h3>
+      {row.manualHistory.map(({at, actor}) => <p key={at}>
+        {actor} · <time dateTime={at}>{new Intl.DateTimeFormat("es-ES", {
+          timeZone: "Europe/Madrid", dateStyle: "medium", timeStyle: "medium",
+        }).format(new Date(at))}</time> (Madrid) · Petición directa del lector
+      </p>)}
+    </div>}
+  </div>;
+}
+
 export default function Subscriber() {
   const { username, reader, history, blog } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
@@ -129,6 +168,7 @@ export default function Subscriber() {
               <div><dt>Clics importados</dt><dd>{blog.clicks}</dd></div>
               <div><dt>Visitas importadas</dt><dd>{blog.views}</dd></div>
             </dl>
+            <Confirmation row={blog} list="blog" busy={busy} />
             <Form method="post" className="mt-5 flex flex-wrap items-end gap-2">
               <input type="hidden" name="intent" value="update-subscriber-name" />
               <label className="min-w-0 text-sm">Nombre en el blog
@@ -152,6 +192,7 @@ export default function Subscriber() {
           <div><dt className="text-gray-500">Permiso cambiado</dt><dd>{readerDate(reader.openTrackingUpdatedAt, "Nunca")}</dd></div>
         </dl>
 
+        <Confirmation row={reader} list="facts" busy={busy} />
         <div className="mt-6 flex flex-wrap gap-3">
           <Form method="post" className="flex gap-2">
             <input type="hidden" name="intent" value="locale" />

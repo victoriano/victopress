@@ -5,6 +5,9 @@ import type { ComplexFactsSubscriber } from "~/lib/complex-facts/settings.server
 import { getNewsletterOpen, listNewsletterCampaigns, listNewsletterSubscribers, newsletterSubscriberStats, subscriberRevision, type RemovalTarget } from "./subscriber-store.server";
 import type { NewsletterSubscriber } from "./types";
 
+import { confirmationLabel, confirmationMethod, methods } from "./confirmation";
+import { confirmationDetails } from "./manual-confirmation.server";
+
 export const DIRECTORY_PAGE_SIZE = 50;
 export type Publication = "facts" | "blog";
 type Joined = { email: string; facts?: ComplexFactsSubscriber; blog?: NewsletterSubscriber };
@@ -19,6 +22,7 @@ export function directoryFilters(params: URLSearchParams) {
     list: pick(params.get("list"), ["facts", "blog", "both"] as const),
     status: pick(params.get("status"), ["active", "pending", "unsubscribed"] as const),
     locale: pick(params.get("locale"), ["es", "en"] as const),
+    method: pick(params.get("method"), Object.keys(methods) as (keyof typeof methods)[]),
     tracking: pick(params.get("tracking"), ["granted", "denied"] as const),
     page: Number.parseInt(params.get("page") || "1", 10) || 1,
   };
@@ -40,17 +44,19 @@ function matches(row: Joined, filters: Filters, q: string): boolean {
   if (q && !row.email.includes(q) &&
       !row.facts?.name?.toLowerCase().includes(q) && !row.blog?.name?.toLowerCase().includes(q)) return false;
   if (filters.list === "both" && !both(row)) return false;
-  const accepts = (s?: NewsletterSubscriber) => Boolean(s &&
+  const accepts = (list: Publication, s?: NewsletterSubscriber) => Boolean(s &&
+    (!filters.method || confirmationMethod(s, list) === filters.method) &&
     (!filters.status || s.status === filters.status) &&
     (!filters.locale || s.locale === filters.locale));
-  const cf = filters.list !== "blog" && accepts(row.facts) &&
+  const cf = filters.list !== "blog" && accepts("facts", row.facts) &&
     (!filters.tracking || (row.facts?.openTracking === "granted") === (filters.tracking === "granted"));
-  return cf || (filters.list !== "facts" && !filters.tracking && accepts(row.blog));
+  return cf || (filters.list !== "facts" && !filters.tracking && accepts("blog", row.blog));
 }
 
 async function project(row: NewsletterSubscriber, list: Publication) {
   const fact = complexFactsReaderRow(row);
   return {
+    confirmation: confirmationLabel(row, list),
     list, id: row.id, revision: await subscriberRevision(row),
     status: row.status, locale: row.locale, source: fact.source,
     createdAt: fact.createdAt, unsubscribedAt: fact.unsubscribedAt,
@@ -118,6 +124,7 @@ export async function blogSubscriberDetails(storage: StorageAdapter, record: New
   ].filter((v): v is string => Boolean(v)).sort().at(-1) || null;
   return {
     ...await project(record, "blog"),
+    ...await confirmationDetails(record),
     name: record.name || "", email: record.email,
     confirmedAt: record.confirmedAt || null,
     opens: opens.reduce((n, o) => n + (o?.openCount || 0), 0),

@@ -552,6 +552,8 @@ export async function prepareNewsletterSubscription(options: {
     createdAt: existing?.createdAt || nowIso,
     updatedAt: nowIso,
     confirmationSentAt: nowIso,
+    confirmedAt: undefined,
+    confirmationMethod: undefined,
     confirmationFlow: options.flow || "single",
     ...(rejoin ? { lastRemovalAt: rejoin } : {}),
     ...(existing?.status === "unsubscribed"
@@ -605,6 +607,7 @@ export async function confirmNewsletterSubscriber(options: {
   const subscriber: NewsletterSubscriber = {
     ...existing,
     status: "active",
+    confirmationMethod: "reader",
     confirmedAt: nowIso,
     updatedAt: nowIso,
   };
