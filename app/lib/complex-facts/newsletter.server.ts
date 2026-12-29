@@ -125,6 +125,7 @@ export async function complexFactsManageUrl(options: {
   const token = await createNewsletterToken({
     secret: complexFactsManageSecret(options.config),
     purpose: "confirm",
+    includeIssuedAt: true,
     subscriberId: options.subscriberId,
     now: (options.now || new Date()).getTime(),
     expiresInSeconds: options.expiresInSeconds ?? COMPLEX_FACTS_MANAGE_TTL_SECONDS,
@@ -195,7 +196,7 @@ export async function requestComplexFactsSubscription(options: {
     openTracking: "denied",
     openTrackingUpdatedAt: now.toISOString(),
   };
-  await saveNewsletterSubscriber(storage, pending);
+  await saveNewsletterSubscriber(storage, pending, { expected: prepared.subscriber });
   if (!await reserveComplexFactsEmailSlot({ storage: options.storage, now })) {
     await markConfirmationDeliveryFailed({ storage, subscriber: pending, now });
     throw new ComplexFactsRateLimitedError();
@@ -342,6 +343,7 @@ function confirmState(
   const { subscriber, expiresAt } = found;
   if (subscriber.status === "unsubscribed") return "unsubscribed";
   if (subscriber.status === "active") return "already_confirmed";
+  if (subscriber.confirmationFlow === "combined") return "invalid";
   return tokenMatchesRequest(subscriber, expiresAt) ? "pending" : "invalid";
 }
 
@@ -410,7 +412,7 @@ export async function confirmComplexFactsTokenDetailed(options: {
     openTracking: options.openTracking === true ? "granted" : "denied",
     openTrackingUpdatedAt: nowIso,
   };
-  await saveNewsletterSubscriber(storage, confirmed);
+  await saveNewsletterSubscriber(storage, confirmed, { expected: current });
   return { result: "confirmed", locale };
 }
 

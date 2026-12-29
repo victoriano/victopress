@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFetcher } from "@remix-run/react";
 import type { Locale } from "~/lib/i18n";
 import { captureAnalyticsEvent } from "~/lib/analytics";
@@ -13,23 +13,35 @@ const copy = {
     eyebrow: "Newsletter",
     title: "Recibe los próximos artículos por correo",
     description:
-      "Una nota cuando publique algo nuevo. Sin algoritmos ni ruido.",
+      "Puedes elegir una newsletter o las dos.",
     email: "Tu correo electrónico",
     button: "Suscribirme",
     submitting: "Enviando…",
     privacy:
-      "Te enviaré un correo para confirmar. Puedes darte de baja cuando quieras.",
+      "Recibirás un solo correo para confirmar tu selección. Puedes darte de baja cuando quieras.",
+    legend: "Quiero recibir",
+    facts: "Complex Facts",
+    factsHelp: "Datos y gráficos explicados",
+    blog: "Blog personal de Victoriano",
+    blogHelp: "Los próximos artículos del blog",
+    chooseList: "Elige al menos una lista.",
   },
   en: {
     eyebrow: "Newsletter",
     title: "Get new posts in your inbox",
     description:
-      "One note whenever I publish something new. No algorithms, no noise.",
+      "Choose either newsletter or get both.",
     email: "Your email address",
     button: "Subscribe",
     submitting: "Sending…",
     privacy:
-      "I will email you to confirm. You can unsubscribe at any time.",
+      "You’ll get one email to confirm your choices. You can unsubscribe at any time.",
+    legend: "I want to receive",
+    facts: "Complex Facts",
+    factsHelp: "Data and charts, explained",
+    blog: "Victoriano’s personal blog",
+    blogHelp: "New posts from the blog",
+    chooseList: "Choose at least one list.",
   },
 } as const;
 
@@ -49,6 +61,7 @@ export function NewsletterSignup({
   const trackedSuccessRef = useRef(false);
   const messages = copy[locale];
   const submitting = fetcher.state !== "idle";
+  const [listError, setListError] = useState(false);
 
   useEffect(() => {
     if (fetcher.state !== "idle") trackedSuccessRef.current = false;
@@ -91,8 +104,16 @@ export function NewsletterSignup({
           action="/api/newsletter/subscribe"
           className="max-w-xl"
           data-ph-no-capture="true"
+          onSubmit={(event) => {
+            const chosen = event.currentTarget.querySelectorAll(
+              'input[name="lists"]:checked',
+            ).length;
+            setListError(chosen === 0);
+            if (chosen === 0) event.preventDefault();
+          }}
         >
           <input type="hidden" name="locale" value={locale} />
+          <input type="hidden" name="lists_form" value="1" />
           <input type="hidden" name="source" value={source} />
           <div className="absolute left-[-10000px] top-auto h-px w-px overflow-hidden" aria-hidden="true">
             <label htmlFor={`newsletter-company-${source}`}>Company</label>
@@ -104,6 +125,38 @@ export function NewsletterSignup({
               autoComplete="off"
             />
           </div>
+
+          <fieldset className="mb-4" disabled={submitting}>
+            <legend className="mb-2 text-sm font-medium text-gray-700 dark:text-gray-200">
+              {messages.legend}
+            </legend>
+            {(["facts", "blog"] as const).map((list) => (
+              <label
+                key={list}
+                className="flex cursor-pointer items-start gap-2 py-1.5 text-sm text-gray-700 dark:text-gray-200"
+              >
+                <input
+                  type="checkbox"
+                  name="lists"
+                  value={list}
+                  defaultChecked
+                  onChange={() => setListError(false)}
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                />
+                <span>
+                  <span className="font-medium">{messages[list]}</span>{" "}
+                  <span className="text-gray-500 dark:text-gray-400">
+                    · {list === "facts" ? messages.factsHelp : messages.blogHelp}
+                  </span>
+                </span>
+              </label>
+            ))}
+            {listError && (
+              <p className="mt-1 text-sm text-red-700 dark:text-red-400" role="alert">
+                {messages.chooseList}
+              </p>
+            )}
+          </fieldset>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:gap-0">
             <label className="sr-only" htmlFor={`newsletter-email-${source}`}>
@@ -132,7 +185,7 @@ export function NewsletterSignup({
           <p className="mt-3 text-xs leading-5 text-gray-500 dark:text-gray-400">
             {messages.privacy}
           </p>
-          {fetcher.data?.message && (
+          {!listError && fetcher.data?.message && (
             <p
               className={`mt-3 text-sm ${
                 fetcher.data.ok

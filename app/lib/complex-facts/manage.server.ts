@@ -87,7 +87,7 @@ export async function requestComplexFactsManageLink(options: {
   await saveNewsletterSubscriber(storage, {
     ...subscriber,
     manageLinkSentAt: now.toISOString(),
-  } as ComplexFactsSubscriber);
+  } as ComplexFactsSubscriber, { expected: subscriber });
 
   const url = await complexFactsManageUrl({
     config: options.config,
@@ -133,10 +133,14 @@ export async function inspectComplexFactsManageToken(options: {
     now: (options.now || new Date()).getTime(),
   });
   if (!payload) return null;
-  return await getNewsletterSubscriber(
+  const subscriber = await getNewsletterSubscriber(
     complexFactsNewsletterStorage(options.storage),
     payload.subscriberId,
   ) as ComplexFactsSubscriber | null;
+  // A new enrollment must not reopen an old mailbox's preference link.
+  if (subscriber?.lastRemovalAt &&
+      (!payload.issuedAt || payload.issuedAt <= Date.parse(subscriber.lastRemovalAt))) return null;
+  return subscriber;
 }
 
 /** Shared by the reader's manage page and the admin. */
@@ -169,7 +173,7 @@ export async function updateComplexFactsReader(options: {
   }
   if (!changed) return existing;
   next.updatedAt = nowIso;
-  await saveNewsletterSubscriber(storage, next);
+  await saveNewsletterSubscriber(storage, next, { expected: existing });
   if (options.openTracking === "denied" && currentConsent === "granted") {
     // Withdrawing permission also removes what was measured for this reader.
     await deleteComplexFactsReaderOpens({

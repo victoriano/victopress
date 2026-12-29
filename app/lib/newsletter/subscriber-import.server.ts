@@ -376,6 +376,7 @@ export async function importNewsletterSubscriberCsv(options: {
 }): Promise<NewsletterSubscriberImportResult> {
   const parsed = parseNewsletterSubscriberCsv(options.csv);
   const importedAt = (options.now || new Date()).toISOString();
+  const written: NewsletterSubscriber[] = [];
   const existingSubscribers = new Map(
     (await listNewsletterSubscribers(options.storage)).map((subscriber) => [
       subscriber.id,
@@ -431,11 +432,13 @@ export async function importNewsletterSubscriberCsv(options: {
         ? { ...subscriber, updatedAt: importedAt }
         : subscriber;
       if (changed) {
-        await saveNewsletterSubscriber(
+        const saved = await saveNewsletterSubscriber(
           options.storage,
           savedSubscriber,
-          { skipIndex: true },
+          { skipIndex: true, importing: true, expected: existing },
         );
+        if (!saved) return { created: false, changed: false, preservedUnsubscribed: true };
+        written.push(savedSubscriber);
       }
       existingSubscribers.set(id, savedSubscriber);
       return {
@@ -446,7 +449,7 @@ export async function importNewsletterSubscriberCsv(options: {
     });
     await mergeNewsletterSubscriberIndex(
       options.storage,
-      [...existingSubscribers.values()],
+      written,
     );
   } catch (error) {
     await options.storage.delete(

@@ -85,7 +85,7 @@ export default function AdminComplexFacts() {
             </a>
           </p>
           <p className="mt-2 text-sm">
-            <Link className="underline" to="/admin/complex-facts/subscribers">Lectores</Link>
+            <Link className="underline" to="/admin/subscribers">Suscriptores</Link>
             {" · "}
             <Link className="underline" to="/admin/complex-facts/campaigns">Envíos y aperturas</Link>
           </p>

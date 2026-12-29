@@ -84,19 +84,19 @@ export async function requestNewsletterSubscription(options: {
   if (!email) throw new NewsletterValidationError("invalid_email");
 
   const id = await newsletterSubscriberId(email);
+  const now = options.now || new Date();
   const prepared = await prepareNewsletterSubscription({
     storage: options.storage,
     id,
     email,
     locale: options.locale,
     source: options.source,
-    now: options.now,
+    now,
   });
   if (!prepared.shouldSendConfirmation) {
     return { accepted: true, confirmationSent: false };
   }
 
-  const now = options.now || new Date();
   const token = await createNewsletterToken({
     secret: options.config.tokenSecret,
     purpose: "confirm",
@@ -160,14 +160,22 @@ export async function confirmNewsletterToken(options: {
     payload.subscriberId,
   );
   if (!before) return { result: "invalid", subscriber: null };
+  if ((before.confirmationFlow || before.lastRemovalAt) && before.status === "pending" &&
+      (before.confirmationFlow === "combined" || !before.confirmationSentAt ||
+        payload.expiresAt !== Date.parse(before.confirmationSentAt) + CONFIRMATION_TTL_SECONDS * 1000)) {
+    return { result: "invalid", subscriber: null };
+  }
   if (before.status === "unsubscribed") {
     return { result: "unsubscribed", subscriber: before };
   }
   const subscriber = await confirmNewsletterSubscriber({
     storage: options.storage,
     id: payload.subscriberId,
+    requested: before,
     now: options.now,
   });
+  if (!subscriber) return { result: "invalid", subscriber: null };
+  if (subscriber.status === "unsubscribed") return { result: "unsubscribed", subscriber };
   return {
     result: before.status === "active" ? "already_confirmed" : "confirmed",
     subscriber,
@@ -228,6 +236,7 @@ export async function trackNewsletterOpenToken(options: {
   if (
     !campaign ||
     !subscriber ||
+    (subscriber.lastRemovalAt && campaign.createdAt <= subscriber.lastRemovalAt) ||
     !campaign.recipientIds.includes(payload.subscriberId)
   ) {
     return null;
@@ -327,6 +336,7 @@ export async function sendNewsletterCampaign(options: {
           Boolean(
             subscriber &&
             subscriber.status === "active" &&
+            (!subscriber.lastRemovalAt || campaign.createdAt > subscriber.lastRemovalAt) &&
             subscriber.locale === campaign?.locale,
           ),
       );

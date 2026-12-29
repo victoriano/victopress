@@ -81,6 +81,7 @@ export async function importComplexFactsUnsubscribes(options: {
   let newlySuppressed = 0;
   let alreadyUnsubscribed = 0;
   let createdSuppressionRecords = 0;
+  const written: NewsletterSubscriber[] = [];
 
   for (const [email, unsubscribedAt] of byEmail) {
     const id = await newsletterSubscriberId(email);
@@ -107,12 +108,19 @@ export async function importComplexFactsUnsubscribes(options: {
         updatedAt: nowIso,
         unsubscribedAt: when,
       };
-    await saveNewsletterSubscriber(storage, subscriber, { skipIndex: true });
+    const saved = await saveNewsletterSubscriber(storage, subscriber, {
+      skipIndex: true, importing: true, expected: current || null,
+    });
+    if (!saved) {
+      alreadyUnsubscribed += 1;
+      continue;
+    }
+    written.push(subscriber);
     existing.set(id, subscriber);
     if (current) newlySuppressed += 1;
     else createdSuppressionRecords += 1;
   }
-  await mergeNewsletterSubscriberIndex(storage, [...existing.values()]);
+  await mergeNewsletterSubscriberIndex(storage, written);
 
   return {
     totalRows: records.length,

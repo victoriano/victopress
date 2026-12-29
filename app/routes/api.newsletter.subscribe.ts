@@ -11,6 +11,14 @@ import {
   NewsletterValidationError,
   requestNewsletterSubscription,
 } from "~/lib/newsletter/newsletter-service.server";
+import { resolveComplexFactsNewsletterConfig } from "~/lib/complex-facts/newsletter.server";
+import { throttleComplexFactsRequest } from "~/lib/complex-facts/throttle.server";
+import {
+  LISTS_FORM_MARKER,
+  readSignupLists,
+  runListsSignup,
+  SIGNUP_MESSAGES,
+} from "~/lib/subscriptions/combined-signup.server";
 
 const responseHeaders = {
   "Cache-Control": "no-store, max-age=0",
@@ -82,6 +90,47 @@ export async function action({ request, context }: ActionFunctionArgs) {
     return json(
       { ok: true, message: message(locale, "accepted") },
       { status: 202, headers: responseHeaders },
+    );
+  }
+
+  // New two-box form (Complex Facts + blog). Without the marker or any
+  // `lists` value the request is an old blog-only form: unchanged below.
+  const lists = readSignupLists(
+    formData.get(LISTS_FORM_MARKER),
+    formData.getAll("lists"),
+  );
+  if (lists === null) {
+    return json(
+      { ok: false, message: SIGNUP_MESSAGES[locale].invalidRequest },
+      { status: 400, headers: responseHeaders },
+    );
+  }
+  if (lists !== undefined) {
+    const storage = getStorage(context, request);
+    const outcome = await runListsSignup({
+      storage,
+      lists,
+      email: String(formData.get("email") || ""),
+      locale,
+      source: String(formData.get("source") || "blog-footer").slice(0, 100),
+      blogConfig: () => resolveNewsletterConfig(context, request),
+      factsConfig: () => resolveComplexFactsNewsletterConfig(context, request),
+      throttle: (factsConfig) =>
+        throttleComplexFactsRequest({
+          context,
+          request,
+          storage,
+          tokenSecret: factsConfig.tokenSecret,
+        }),
+    });
+    return json(
+      { ok: outcome.status === 202, message: SIGNUP_MESSAGES[locale][outcome.key] },
+      {
+        status: outcome.status,
+        headers: outcome.retryAfter
+          ? { ...responseHeaders, "Retry-After": outcome.retryAfter }
+          : responseHeaders,
+      },
     );
   }
 

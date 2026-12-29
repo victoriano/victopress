@@ -588,9 +588,12 @@ describe("monthly transactional email budget (UTC calendar month)", () => {
     Object.assign(plain, { getVersionedText: undefined, putTextIfVersion: undefined });
     expect(await reserveComplexFactsMonthlyEmail({ storage: plain, now: NOW })).toBe("unverified");
 
-    // Every conditional write loses: retried a few times, then closed, never forced.
+    // Every counter reservation loses. Subscriber rows also use CAS, so leave
+    // those writes functional to reach the budget check during a new signup.
     const contended = new MemoryStorage();
-    contended.putTextIfVersion = async () => false;
+    const write = contended.putTextIfVersion.bind(contended);
+    contended.putTextIfVersion = async (key, data, version) =>
+      key === monthlyKey("2026-12") ? false : write(key, data, version);
     expect(await reserveComplexFactsMonthlyEmail({ storage: contended, now: NOW })).toBe("unverified");
     expect(await reserveComplexFactsEmailSlot({ storage: contended, now: NOW })).toBe(false);
 

@@ -56,8 +56,12 @@ export interface NewsletterSubscriber {
   createdAt: string;
   updatedAt: string;
   confirmationSentAt?: string;
+  /** Old records predate the distinction between individual and joint requests. */
+  confirmationFlow?: "single" | "combined";
   confirmedAt?: string;
   unsubscribedAt?: string;
+  /** A fresh signup after removal must not inherit a prior import or confirmation. */
+  lastRemovalAt?: string;
   resubscribedAt?: string;
   confirmationDeliveryFailedAt?: string;
 }

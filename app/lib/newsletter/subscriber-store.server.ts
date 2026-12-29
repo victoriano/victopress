@@ -1,5 +1,6 @@
 import type { Locale } from "~/lib/i18n";
 import type { StorageAdapter } from "~/lib/content-engine";
+import { newsletterSubscriberId, sha256Hex } from "./crypto.server";
 import {
   NEWSLETTER_CONSENT_VERSION,
   type NewsletterCampaign,
@@ -111,6 +112,7 @@ function parseSubscriber(raw: string | null): NewsletterSubscriber | null {
         (typeof value.subscriptionSource !== "string" ||
           value.subscriptionSource.length > 100)) ||
       !isOptionalDate(value.signupAt) ||
+      !isOptionalDate(value.lastRemovalAt) ||
       !isOptionalDate(value.importedAt) ||
       (value.importedFrom !== undefined && value.importedFrom !== "substack") ||
       (value.country !== undefined &&
@@ -279,44 +281,33 @@ async function withSubscriberIndexQueue<T>(
   }
 }
 
-function mergeSubscribers(
-  current: readonly NewsletterSubscriber[],
-  incoming: readonly NewsletterSubscriber[],
-  preserveNewerCurrent: boolean,
-): NewsletterSubscriber[] {
-  const subscribers = new Map(
-    current.map((subscriber) => [subscriber.id, subscriber]),
-  );
-  for (const subscriber of incoming) {
-    const existing = subscribers.get(subscriber.id);
-    if (
-      preserveNewerCurrent &&
-      existing &&
-      existing.updatedAt.localeCompare(subscriber.updatedAt) > 0
-    ) {
-      continue;
-    }
-    subscribers.set(subscriber.id, subscriber);
-  }
-  return sortSubscribers([...subscribers.values()]);
+// Refresh from the source records *after* reading the index version. Replaying a
+// stale CSV snapshot or a delayed write must never put a deleted reader back.
+async function reconcileSubscribers(
+  storage: StorageAdapter,
+  index: NewsletterSubscriberIndex | null,
+  ids: readonly string[],
+): Promise<NewsletterSubscriber[]> {
+  if (!index) return scanNewsletterSubscribers(storage);
+  const rows = new Map(index.subscribers.map((row) => [row.id, row]));
+  await mapInChunks(ids, async (id) => {
+    const row = await getNewsletterSubscriber(storage, id);
+    if (row && row.id === id) rows.set(id, row);
+    else rows.delete(id);
+  }, 6);
+  return [...rows.values()];
 }
 
 async function updateSubscriberIndex(
   storage: StorageAdapter,
-  incoming: readonly NewsletterSubscriber[],
-  preserveNewerCurrent = false,
+  ids: readonly string[],
 ): Promise<void> {
+  if (!ids.length) return;
   if (storage.getVersionedText && storage.putTextIfVersion) {
     for (let attempt = 0; attempt < INDEX_CAS_ATTEMPTS; attempt += 1) {
       const snapshot = await storage.getVersionedText(SUBSCRIBER_INDEX_PATH);
       const currentIndex = parseSubscriberIndex(snapshot.text);
-      const current = currentIndex?.subscribers ||
-        await scanNewsletterSubscribers(storage);
-      const subscribers = mergeSubscribers(
-        current,
-        incoming,
-        preserveNewerCurrent,
-      );
+      const subscribers = await reconcileSubscribers(storage, currentIndex, ids);
       if (await storage.putTextIfVersion(
         SUBSCRIBER_INDEX_PATH,
         serializeSubscriberIndex(subscribers),
@@ -334,13 +325,7 @@ async function updateSubscriberIndex(
     const currentIndex = parseSubscriberIndex(
       await storage.getText(SUBSCRIBER_INDEX_PATH),
     );
-    const current = currentIndex?.subscribers ||
-      await scanNewsletterSubscribers(storage);
-    const subscribers = mergeSubscribers(
-      current,
-      incoming,
-      preserveNewerCurrent,
-    );
+    const subscribers = await reconcileSubscribers(storage, currentIndex, ids);
     await storage.put(
       SUBSCRIBER_INDEX_PATH,
       serializeSubscriberIndex(subscribers),
@@ -384,26 +369,120 @@ export async function getNewsletterSubscriber(
   return parseSubscriber(await storage.getText(subscriberPath(id)));
 }
 
+// The key already contains the list-scoped address hash. The replacement
+// contains no address, name, permissions or identifying subscriber fields.
+// parseSubscriber ignores it even if the index is rebuilt from scratch.
+function removalDate(raw: string | null): string | undefined {
+  if (!raw) return;
+  try {
+    const marker = JSON.parse(raw);
+    if (marker?.removed === true && typeof marker.removedAt === "string" &&
+        Number.isFinite(Date.parse(marker.removedAt))) return marker.removedAt;
+  } catch { /* Not a removal marker. */ }
+}
+
+export function subscriberRevision(row: NewsletterSubscriber) {
+  return sha256Hex(JSON.stringify(row));
+}
+
+export interface RemovalTarget {
+  storage: StorageAdapter;
+  id: string;
+  revision: string;
+}
+
+/** Recheck the entire selection before the first write. R2 has no multi-key
+ * transaction. Use per-record preconditions and report partial results instead
+ * of rolling back over new reader choices or claiming that all writes worked. */
+export async function removeNewsletterSubscribers(targets: readonly RemovalTarget[]) {
+  const snapshots = await mapInChunks(targets, async ({ storage, id, revision }) => {
+    if (!storage.getVersionedText || !storage.putTextIfVersion) {
+      throw new Error("Conditional writes required for subscriber removal.");
+    }
+    const { text, version } = await storage.getVersionedText(subscriberPath(id));
+    const row = parseSubscriber(text);
+    if (!row || !version || row.id !== id || await subscriberRevision(row) !== revision ||
+        await newsletterSubscriberId(row.email.trim().toLowerCase()) !== id) return null;
+    return version;
+  }, 6);
+  if (snapshots.some((version) => !version)) return { stale: true, removed: 0 };
+  const marker = JSON.stringify({ removed: true, removedAt: new Date().toISOString() });
+  const touched = new Map<StorageAdapter, string[]>();
+  const results = await mapInChunks(targets.map((target, i) => ({ ...target, version: snapshots[i] })),
+    async ({ storage, id, version }) => {
+      const ids = touched.get(storage) || [];
+      ids.push(id);
+      touched.set(storage, ids);
+      try {
+        return await storage.putTextIfVersion!(subscriberPath(id), marker, version, "application/json");
+      } catch {
+        // A timeout may happen after a write. Reconcile this ID either way.
+        return false;
+      }
+    }, 6);
+  await Promise.all([...touched].map(async ([storage, ids]) => {
+    try {
+      await updateSubscriberIndex(storage, ids);
+    } catch {
+      // Invalidate only the derived index. The next listing will rebuild it.
+      await storage.delete(SUBSCRIBER_INDEX_PATH);
+    }
+  }));
+  return { stale: false, removed: results.filter(Boolean).length };
+}
+
 export async function saveNewsletterSubscriber(
   storage: StorageAdapter,
   subscriber: NewsletterSubscriber,
-  options: { skipIndex?: boolean } = {},
-): Promise<void> {
-  await storage.put(
-    subscriberPath(subscriber.id),
-    JSON.stringify(subscriber, null, 2),
-    "application/json",
-  );
-  if (!options.skipIndex) {
-    await updateSubscriberIndex(storage, [subscriber]);
+  options: {
+    skipIndex?: boolean;
+    importing?: boolean;
+    rejoin?: string;
+    /** Protect a read-modify-write even when another update arrived before our conditional read. */
+    expected?: NewsletterSubscriber | null;
+  } = {},
+): Promise<boolean> {
+  const key = subscriberPath(subscriber.id);
+  const snapshot = storage.getVersionedText && storage.putTextIfVersion
+    ? await storage.getVersionedText(key)
+    : { text: await storage.getText(key), version: null };
+  const removed = removalDate(snapshot.text);
+  const current = parseSubscriber(snapshot.text);
+  if (options.importing && (removed || (subscriber.status === "active" && (
+    current?.status === "unsubscribed" ||
+    (current?.status === "pending" && (current.lastRemovalAt || current.confirmationFlow))
+  )))) {
+    return false;
   }
+  if (options.expected !== undefined && JSON.stringify(current) !== JSON.stringify(options.expected)) {
+    throw new Error("Subscriber changed during update.");
+  }
+  // Only a new request to subscribe can replace the minimal suppression marker.
+  // In-flight confirmations, management links or imports from before removal cannot.
+  if (removed
+    ? (options.rejoin !== removed || subscriber.status !== "pending" || subscriber.lastRemovalAt !== removed)
+    : (options.rejoin || current?.lastRemovalAt !== subscriber.lastRemovalAt)) {
+    throw new Error("Subscriber changed during update.");
+  }
+  const value = JSON.stringify(subscriber, null, 2);
+  if (storage.getVersionedText && storage.putTextIfVersion) {
+    if (!await storage.putTextIfVersion(key, value, snapshot.version, "application/json")) {
+      throw new Error("Subscriber changed during update.");
+    }
+  } else {
+    await storage.put(key, value, "application/json");
+  }
+  if (!options.skipIndex) {
+    await updateSubscriberIndex(storage, [subscriber.id]);
+  }
+  return true;
 }
 
 export async function mergeNewsletterSubscriberIndex(
   storage: StorageAdapter,
   subscribers: readonly NewsletterSubscriber[],
 ): Promise<void> {
-  await updateSubscriberIndex(storage, subscribers, true);
+  await updateSubscriberIndex(storage, subscribers.map((subscriber) => subscriber.id));
 }
 
 export async function updateNewsletterSubscriberName(options: {
@@ -423,7 +502,7 @@ export async function updateNewsletterSubscriberName(options: {
     name: name || undefined,
     updatedAt: (options.now || new Date()).toISOString(),
   };
-  await saveNewsletterSubscriber(options.storage, subscriber);
+  await saveNewsletterSubscriber(options.storage, subscriber, { expected: existing });
   return subscriber;
 }
 
@@ -433,11 +512,14 @@ export async function prepareNewsletterSubscription(options: {
   email: string;
   locale: Locale;
   source: string;
+  flow?: "single" | "combined";
   now?: Date;
 }): Promise<{ subscriber: NewsletterSubscriber; shouldSendConfirmation: boolean }> {
   const now = options.now || new Date();
   const nowIso = now.toISOString();
-  const existing = await getNewsletterSubscriber(options.storage, options.id);
+  const prior = await options.storage.getText(subscriberPath(options.id));
+  const existing = parseSubscriber(prior);
+  const rejoin = removalDate(prior);
 
   if (existing?.status === "active") {
     return { subscriber: existing, shouldSendConfirmation: false };
@@ -470,13 +552,15 @@ export async function prepareNewsletterSubscription(options: {
     createdAt: existing?.createdAt || nowIso,
     updatedAt: nowIso,
     confirmationSentAt: nowIso,
+    confirmationFlow: options.flow || "single",
+    ...(rejoin ? { lastRemovalAt: rejoin } : {}),
     ...(existing?.status === "unsubscribed"
       ? { resubscribedAt: nowIso }
       : existing?.resubscribedAt
         ? { resubscribedAt: existing.resubscribedAt }
         : {}),
   };
-  await saveNewsletterSubscriber(options.storage, subscriber);
+  await saveNewsletterSubscriber(options.storage, subscriber, { rejoin, expected: existing });
   return { subscriber, shouldSendConfirmation: true };
 }
 
@@ -502,17 +586,20 @@ export async function markConfirmationDeliveryFailed(options: {
     ...record,
     updatedAt: (options.now || new Date()).toISOString(),
     confirmationDeliveryFailedAt: (options.now || new Date()).toISOString(),
-  });
+  }, { expected: current });
 }
 
 export async function confirmNewsletterSubscriber(options: {
   storage: StorageAdapter;
   id: string;
+  requested?: NewsletterSubscriber;
   now?: Date;
 }): Promise<NewsletterSubscriber | null> {
   const existing = await getNewsletterSubscriber(options.storage, options.id);
   if (!existing || existing.status === "unsubscribed") return existing;
   if (existing.status === "active") return existing;
+  if (existing.confirmationFlow === "combined" || (options.requested &&
+      existing.confirmationSentAt !== options.requested.confirmationSentAt)) return null;
 
   const nowIso = (options.now || new Date()).toISOString();
   const subscriber: NewsletterSubscriber = {
@@ -521,7 +608,7 @@ export async function confirmNewsletterSubscriber(options: {
     confirmedAt: nowIso,
     updatedAt: nowIso,
   };
-  await saveNewsletterSubscriber(options.storage, subscriber);
+  await saveNewsletterSubscriber(options.storage, subscriber, { expected: existing });
   return subscriber;
 }
 
@@ -540,7 +627,7 @@ export async function unsubscribeNewsletterSubscriber(options: {
     unsubscribedAt: nowIso,
     updatedAt: nowIso,
   };
-  await saveNewsletterSubscriber(options.storage, subscriber);
+  await saveNewsletterSubscriber(options.storage, subscriber, { expected: existing });
   return subscriber;
 }
 

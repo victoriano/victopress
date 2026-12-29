@@ -70,7 +70,7 @@ export default function ComplexFactsCampaigns() {
       <div className="p-6 lg:p-8 max-w-6xl">
         <p className="text-sm text-gray-500 mb-2">
           <Link className="underline" to="/admin/complex-facts">Complex Facts</Link>
-          {" · "}<Link className="underline" to="/admin/complex-facts/subscribers">Lectores</Link>
+          {" · "}<Link className="underline" to="/admin/subscribers">Suscriptores</Link>
         </p>
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Envíos de Complex Facts</h1>
 

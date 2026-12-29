@@ -4,7 +4,7 @@
  * Layout for the CMS admin panel with sidebar and header.
  */
 
-import { Link, NavLink, Form, useNavigation } from "@remix-run/react";
+import { Link, Form, useLocation, useNavigation } from "@remix-run/react";
 import { ThemeToggle } from "./ThemeToggle";
 import { DemoModeBanner, DemoModeIndicator } from "./DemoModeBanner";
 
@@ -60,7 +60,7 @@ export function AdminLayout({ children, username, isDemoMode = false }: AdminLay
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 p-4 space-y-1">
+        <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
           <NavSection title="Content">
             <AdminNavLink to="/admin/galleries" icon={<GalleryIcon />}>
               Galleries
@@ -73,6 +73,9 @@ export function AdminLayout({ children, username, isDemoMode = false }: AdminLay
             </AdminNavLink>
             <AdminNavLink to="/admin/complex-facts" icon={<NewsletterIcon />}>
               Complex Facts
+            </AdminNavLink>
+            <AdminNavLink to="/admin/subscribers" icon={<SubscribersIcon />}>
+              Subscribers
             </AdminNavLink>
             <AdminNavLink to="/admin/pages" icon={<PageIcon />}>
               Pages
@@ -163,10 +166,15 @@ function AdminNavLink({
   icon: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const { pathname } = useLocation();
+  // Old saved reader links display the same Subscribers page.
+  const activePath = pathname.replace(/^\/admin\/complex-facts\/subscribers(?=\/|$)/, "/admin/subscribers");
+  const isActive = activePath === to || activePath.startsWith(to + "/");
   return (
-    <NavLink
+    <Link
       to={to}
-      className={({ isActive }) =>
+      aria-current={isActive ? "page" : undefined}
+      className={
         `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
           isActive
             ? "bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-white"
@@ -176,7 +184,7 @@ function AdminNavLink({
     >
       {icon}
       {children}
-    </NavLink>
+    </Link>
   );
 }
 
@@ -184,10 +192,19 @@ function AdminNavLink({
  * Mobile menu component
  */
 function MobileMenu({ username }: { username?: string }) {
-  // Simple mobile menu with dropdown
+  const directory = /^\/admin\/(?:complex-facts\/)?subscribers(?:\/|$)/.test(useLocation().pathname);
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex min-w-0 items-center gap-1 overflow-x-auto pl-2 [&>*]:shrink-0">
       <ThemeToggle />
+      <Link
+        to="/admin/subscribers"
+        aria-current={directory ? "page" : undefined}
+        className={directory ? "rounded-lg bg-gray-100 p-2 text-gray-900 dark:bg-gray-800 dark:text-white" : "p-2 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"}
+        title="Subscribers"
+        aria-label="Subscribers"
+      >
+        <SubscribersIcon />
+      </Link>
       <Link
         to="/admin/galleries"
         className="p-2 text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
@@ -269,6 +286,17 @@ function NewsletterIcon() {
   return (
     <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
       <path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5A2.25 2.25 0 0119.5 19.5h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0l-7.5-4.615a2.25 2.25 0 01-1.07-1.916V6.75" />
+    </svg>
+  );
+}
+
+function SubscribersIcon() {
+  return (
+    <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+      <g strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7">
+        <circle cx="9" cy="8" r="3.5" />
+        <path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14a5 5 0 0 1 4 5v1" />
+      </g>
     </svg>
   );
 }

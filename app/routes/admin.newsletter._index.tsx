@@ -39,9 +39,7 @@ import {
   listNewsletterOpens,
   listNewsletterSubscribers,
   newsletterSubscriberStats,
-  updateNewsletterSubscriberName,
 } from "~/lib/newsletter/subscriber-store.server";
-import type { NewsletterSubscriberInteractions } from "~/lib/newsletter/types";
 import { checkAdminAuth, getAdminUser } from "~/utils/admin-auth";
 import { withoutComplexFactsArchive } from "~/lib/complex-facts/config";
 
@@ -54,43 +52,17 @@ export const headers: HeadersFunction = () => ({
   "X-Robots-Tag": "noindex, nofollow",
 });
 
-const subscriberFilters = ["all", "active", "pending", "unsubscribed"] as const;
-type SubscriberFilter = typeof subscriberFilters[number];
-const SUBSCRIBERS_PER_PAGE = 100;
 const MAX_CSV_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 export async function loader({ request, context }: LoaderFunctionArgs) {
   await checkAdminAuth(request, context);
   const storage = getStorage(context, request);
-  const url = new URL(request.url);
   const [username, allSubscribers, campaigns, contentIndex] = await Promise.all([
     getAdminUser(request, context),
     listNewsletterSubscribers(storage),
     listNewsletterCampaigns(storage),
     getContentIndex(storage),
   ]);
-  const requestedFilter = url.searchParams.get("status");
-  const subscriberFilter: SubscriberFilter = subscriberFilters.includes(
-      requestedFilter as SubscriberFilter,
-    )
-    ? requestedFilter as SubscriberFilter
-    : "all";
-  const filteredSubscribers = subscriberFilter === "all"
-    ? allSubscribers
-    : allSubscribers.filter((subscriber) => subscriber.status === subscriberFilter);
-  const requestedPage = Number.parseInt(url.searchParams.get("page") || "1", 10);
-  const subscriberPageCount = Math.max(
-    1,
-    Math.ceil(filteredSubscribers.length / SUBSCRIBERS_PER_PAGE),
-  );
-  const subscriberPage = Math.min(
-    subscriberPageCount,
-    Math.max(1, Number.isFinite(requestedPage) ? requestedPage : 1),
-  );
-  const subscribers = filteredSubscribers.slice(
-    (subscriberPage - 1) * SUBSCRIBERS_PER_PAGE,
-    subscriberPage * SUBSCRIBERS_PER_PAGE,
-  );
   const campaignOpenRecords = await Promise.all(
     campaigns.map(async (campaign) => ({
       campaignId: campaign.id,
@@ -101,35 +73,6 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     campaignOpenRecords.map(({ campaignId, records }) => [
       campaignId,
       records.length,
-    ]),
-  );
-  const allSubscriberOpenStats = campaignOpenRecords
-    .flatMap(({ records }) => records)
-    .reduce<Record<string, { openCount: number; lastOpenedAt: string | null }>>(
-      (stats, record) => {
-        const existing = stats[record.subscriberId] || {
-          openCount: 0,
-          lastOpenedAt: null,
-        };
-        stats[record.subscriberId] = {
-          openCount: existing.openCount + record.openCount,
-          lastOpenedAt:
-            !existing.lastOpenedAt ||
-              record.lastOpenedAt.localeCompare(existing.lastOpenedAt) > 0
-              ? record.lastOpenedAt
-              : existing.lastOpenedAt,
-        };
-        return stats;
-      },
-      {},
-    );
-  const subscriberOpenStats = Object.fromEntries(
-    subscribers.map((subscriber) => [
-      subscriber.id,
-      allSubscriberOpenStats[subscriber.id] || {
-        openCount: 0,
-        lastOpenedAt: null,
-      },
     ]),
   );
   const config = resolveNewsletterConfig(context, request);
@@ -146,19 +89,10 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
 
   return json({
     username,
-    subscribers,
     campaigns,
     campaignOpenCounts,
-    subscriberOpenStats,
     posts,
     stats: newsletterSubscriberStats(allSubscribers),
-    subscriberFilter,
-    subscriberPagination: {
-      page: subscriberPage,
-      pageCount: subscriberPageCount,
-      total: filteredSubscribers.length,
-      perPage: SUBSCRIBERS_PER_PAGE,
-    },
     configuration: {
       configured: config.configured,
       missing: config.missing,
@@ -231,34 +165,6 @@ export async function action({ request, context }: ActionFunctionArgs) {
         { status: 500 },
       );
     }
-  }
-
-  if (intent === "update-subscriber-name") {
-    const subscriberId = String(formData.get("subscriberId") || "");
-    const name = String(formData.get("name") || "");
-    if (!/^[a-f0-9]{64}$/.test(subscriberId) || name.trim().length > 200) {
-      return json(
-        { ok: false, error: "The subscriber name is not valid." },
-        { status: 400 },
-      );
-    }
-    const subscriber = await updateNewsletterSubscriberName({
-      storage: getStorage(context, request),
-      id: subscriberId,
-      name,
-    });
-    if (!subscriber) {
-      return json(
-        { ok: false, error: "That subscriber no longer exists." },
-        { status: 404 },
-      );
-    }
-    return json({
-      ok: true,
-      message: subscriber.name
-        ? `Saved the name for ${subscriber.email}.`
-        : `Removed the saved name for ${subscriber.email}.`,
-    });
   }
 
   if (intent !== "send") {
@@ -355,14 +261,10 @@ export async function action({ request, context }: ActionFunctionArgs) {
 export default function AdminNewsletter() {
   const {
     username,
-    subscribers,
     campaigns,
     campaignOpenCounts,
-    subscriberOpenStats,
     posts,
     stats,
-    subscriberFilter,
-    subscriberPagination,
     configuration,
   } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
@@ -377,12 +279,12 @@ export default function AdminNewsletter() {
   return (
     <AdminLayout username={username || undefined}>
       <div className="p-6 lg:p-8">
-        <div className="mb-8">
+        <div id="subscribers" className="mb-8">
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
             Newsletter
           </h1>
           <p className="mt-1 text-gray-500 dark:text-gray-400">
-            Subscribers live in VictoPress storage; Resend only delivers the emails.
+            <Link className="underline underline-offset-2" to="/admin/subscribers">Suscriptores del blog y de Complex Facts</Link>
           </p>
         </div>
 
@@ -701,226 +603,9 @@ export default function AdminNewsletter() {
             </div>
           )}
         </section>
-
-        <section id="subscribers" className="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950">
-          <div className="border-b border-gray-200 px-5 py-4 dark:border-gray-800">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <h2 className="font-semibold text-gray-900 dark:text-white">Subscribers</h2>
-                <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                  Consent records and interaction history stored privately in VictoPress.
-                </p>
-              </div>
-              <span className="text-sm text-gray-500 dark:text-gray-400">
-                {subscriberPagination.total}
-              </span>
-            </div>
-            <nav className="mt-4 flex flex-wrap gap-2" aria-label="Subscriber status">
-              {subscriberFilters.map((filter) => {
-                const count = filter === "all" ? stats.total : stats[filter];
-                const selected = subscriberFilter === filter;
-                return (
-                  <Link
-                    key={filter}
-                    to={subscriberPageUrl(filter, 1)}
-                    className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
-                      selected
-                        ? "bg-gray-950 text-white dark:bg-white dark:text-gray-950"
-                        : "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-900 dark:text-gray-300 dark:hover:bg-gray-800"
-                    }`}
-                  >
-                    {filter === "all"
-                      ? "All"
-                      : filter[0].toUpperCase() + filter.slice(1)} ({count})
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
-          {subscribers.length === 0 ? (
-            <p className="p-6 text-sm text-gray-500 dark:text-gray-400">
-              {subscriberFilter === "all"
-                ? "No one has subscribed yet."
-                : `There are no ${subscriberFilter} subscribers.`}
-            </p>
-          ) : (
-            <div>
-              <div className="overflow-x-auto">
-                <table className="min-w-[1180px] w-full text-sm">
-                  <thead className="bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500 dark:bg-gray-900 dark:text-gray-400">
-                    <tr>
-                      <th className="px-5 py-3">Name</th>
-                      <th className="px-5 py-3">Email</th>
-                      <th className="px-5 py-3">Signed up</th>
-                      <th className="px-5 py-3">Source</th>
-                      <th className="px-5 py-3">Open detections</th>
-                      <th className="px-5 py-3">Clicks</th>
-                      <th className="px-5 py-3">Post views</th>
-                      <th className="px-5 py-3">Last interaction</th>
-                      <th className="px-5 py-3">Language</th>
-                      <th className="px-5 py-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
-                    {subscribers.map((subscriber) => {
-                      const openStats = subscriberOpenStats[subscriber.id];
-                      return (
-                        <tr key={subscriber.id} className="align-top">
-                          <td className="min-w-56 px-5 py-4">
-                            <Form method="post" className="flex items-center gap-2">
-                              <input
-                                type="hidden"
-                                name="intent"
-                                value="update-subscriber-name"
-                              />
-                              <input
-                                type="hidden"
-                                name="subscriberId"
-                                value={subscriber.id}
-                              />
-                              <input
-                                name="name"
-                                defaultValue={subscriber.name || ""}
-                                maxLength={200}
-                                aria-label={`Name for ${subscriber.email}`}
-                                placeholder="Add a name"
-                                className="min-w-0 flex-1 rounded border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-900 placeholder:text-gray-400 dark:border-gray-700 dark:bg-gray-900 dark:text-white"
-                              />
-                              <button
-                                type="submit"
-                                className="rounded border border-gray-300 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-900"
-                              >
-                                Save
-                              </button>
-                            </Form>
-                          </td>
-                          <td className="px-5 py-4 text-gray-900 dark:text-white">
-                            {subscriber.email}
-                            {(subscriber.country || subscriber.region) && (
-                              <span className="mt-1 block text-xs text-gray-400">
-                                {[subscriber.country, subscriber.region]
-                                  .filter(Boolean)
-                                  .join(" · ")}
-                              </span>
-                            )}
-                          </td>
-                          <td className="whitespace-nowrap px-5 py-4 text-gray-600 dark:text-gray-300">
-                            {formatDate(subscriber.signupAt || subscriber.createdAt)}
-                          </td>
-                          <td className="max-w-52 px-5 py-4 text-gray-600 dark:text-gray-300">
-                            <span className="break-words">
-                              {subscriber.subscriptionSource || subscriber.source}
-                            </span>
-                            {subscriber.importedFrom && (
-                              <span className="mt-1 block text-xs text-gray-400">
-                                Imported from Substack
-                              </span>
-                            )}
-                          </td>
-                          <td className="whitespace-nowrap px-5 py-4 text-gray-600 dark:text-gray-300">
-                            <span className="font-medium text-gray-900 dark:text-white">
-                              {openStats?.openCount || 0}
-                            </span>
-                            <span className="mt-1 block text-xs text-gray-400">
-                              VictoPress · {subscriber.interactions?.emailsOpenedTotal || 0} imported
-                            </span>
-                          </td>
-                          <td className="px-5 py-4 text-gray-600 dark:text-gray-300">
-                            {subscriber.interactions?.linksClicked || 0}
-                          </td>
-                          <td className="px-5 py-4 text-gray-600 dark:text-gray-300">
-                            {subscriber.interactions?.postViews || 0}
-                          </td>
-                          <td className="whitespace-nowrap px-5 py-4 text-gray-500 dark:text-gray-400">
-                            {formatOptionalDate(
-                              latestSubscriberInteraction(
-                                subscriber.interactions,
-                                openStats?.lastOpenedAt,
-                              ),
-                            )}
-                          </td>
-                          <td className="px-5 py-4 uppercase text-gray-600 dark:text-gray-300">
-                            {subscriber.locale}
-                          </td>
-                          <td className="px-5 py-4">
-                            <StatusBadge status={subscriber.status} />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              {subscriberPagination.pageCount > 1 && (
-                <nav
-                  className="flex items-center justify-between gap-4 border-t border-gray-200 px-5 py-4 text-sm dark:border-gray-800"
-                  aria-label="Subscriber pages"
-                >
-                  {subscriberPagination.page > 1 ? (
-                    <Link
-                      to={subscriberPageUrl(
-                        subscriberFilter,
-                        subscriberPagination.page - 1,
-                      )}
-                      className="font-medium text-gray-700 hover:underline dark:text-gray-200"
-                    >
-                      ← Previous
-                    </Link>
-                  ) : (
-                    <span className="text-gray-300 dark:text-gray-700">← Previous</span>
-                  )}
-                  <span className="text-gray-500 dark:text-gray-400">
-                    Page {subscriberPagination.page} of {subscriberPagination.pageCount}
-                  </span>
-                  {subscriberPagination.page < subscriberPagination.pageCount ? (
-                    <Link
-                      to={subscriberPageUrl(
-                        subscriberFilter,
-                        subscriberPagination.page + 1,
-                      )}
-                      className="font-medium text-gray-700 hover:underline dark:text-gray-200"
-                    >
-                      Next →
-                    </Link>
-                  ) : (
-                    <span className="text-gray-300 dark:text-gray-700">Next →</span>
-                  )}
-                </nav>
-              )}
-            </div>
-          )}
-        </section>
       </div>
     </AdminLayout>
   );
-}
-
-function subscriberPageUrl(
-  filter: SubscriberFilter,
-  page: number,
-): string {
-  const search = new URLSearchParams();
-  if (filter !== "all") search.set("status", filter);
-  if (page > 1) search.set("page", String(page));
-  const query = search.toString();
-  return `/admin/newsletter${query ? `?${query}` : ""}#subscribers`;
-}
-
-function latestSubscriberInteraction(
-  interactions: NewsletterSubscriberInteractions | undefined,
-  currentLastOpenedAt: string | null | undefined,
-): string | null {
-  return [
-    currentLastOpenedAt,
-    interactions?.lastEmailOpenedAt,
-    interactions?.lastClickedAt,
-  ]
-    .filter((value): value is string => Boolean(value))
-    .sort((left, right) => right.localeCompare(left))[0] || null;
-}
-
-function formatOptionalDate(value: string | null): string {
-  return value ? formatDate(value) : "—";
 }
 
 function StatCard({

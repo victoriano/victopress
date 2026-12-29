@@ -350,7 +350,8 @@ export async function trackComplexFactsOpen(options: {
   );
   if (
     !settings.openTracking.enabled || !campaign?.openTracking || !recipient?.tracked ||
-    subscriber?.status !== "active" || !hasOpenTrackingConsent(subscriber)
+    subscriber?.status !== "active" || !hasOpenTrackingConsent(subscriber) ||
+    (subscriber.lastRemovalAt && recipient.acceptedAt <= subscriber.lastRemovalAt)
   ) {
     return false;
   }

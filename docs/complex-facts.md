@@ -90,7 +90,7 @@ Fuentes: [FAQ](https://developers.cloudflare.com/email-service/reference/faq/), 
 
 Implementado (desactivado por defecto):
 
-- `POST /api/v1/complex-facts/subscribe`: doble opt-in. Responde 503 y no guarda nada mientras el correo esté desactivado.
+- `POST /api/v1/complex-facts/subscribe` pide confirmación por correo. Las altas que incluyen Complex Facts requieren que esté habilitado su servicio de correo.
 - `/complex-facts/newsletter/confirm?token=`: GET no cambia nada (los escáneres de enlaces del correo no confirman); POST confirma. Ver "Confirmación en dos pasos".
 - `/complex-facts/newsletter/unsubscribe?token=`: GET muestra un botón; POST da de baja (vale para el one-click RFC 8058).
 - `complexFactsListHeaders()` genera `List-Unsubscribe` + One-Click. No existe envío de campañas.
@@ -153,6 +153,10 @@ Prueba: `bun test tests/complex-facts-ses-smtp.test.ts` (servidor SMTP simulado,
 
 ### Confirmación en dos pasos
 
+En las dos webs, el formulario nuevo envía `lists_form=1` y un campo `lists` por opción elegida (`facts`, `blog`). El lector puede desmarcar cualquiera. Una selección vacía se rechaza sin guardar datos. Los formularios antiguos conservan la lista de origen. Un alta en una sola lista sigue el flujo de esa publicación.
+
+Al solicitar las dos se envía un único correo de confirmación, por el canal de Complex Facts. No se toca ninguna suscripción activa. El enlace a `/subscriptions/confirm` identifica solo las listas que requieren confirmación. Abrirlo no escribe nada. El lector puede desmarcar una de las dos antes de confirmar. Solo se activan las que haya elegido y sigan pendientes para esa misma solicitud de las últimas 72 horas. La autorización para medir aperturas en Complex Facts es independiente y empieza desmarcada. Los correos del blog mantienen su medición habitual.
+
 - `GET /complex-facts/newsletter/confirm?token=`: solo muestra la dirección enmascarada, la casilla opcional "Permito medir si abro los correos" (desmarcada) y el botón Confirmar. No escribe nada.
 - `POST` con el mismo token: confirma solo si la firma es válida, no han pasado 72 h, el lector sigue `pending` y el token es de esa misma solicitud (caduca exactamente en `confirmationSentAt` + 72 h; una solicitud nueva, un envío fallido o una baja invalidan los enlaces anteriores). Guarda `openTracking` según la casilla.
 - Una baja nunca se reactiva desde un enlace de confirmación antiguo. Repetir el POST tras confirmar no cambia la elección.
@@ -196,8 +200,9 @@ Tope mensual (`COMPLEX_FACTS_LIMITS.emailsPerMonth`, `reserveComplexFactsMonthly
 
 Admin privado (`requireAdminUser`, `no-store`, `noindex`):
 
-- En `/admin/complex-facts/subscribers` se puede buscar y filtrar por estado, idioma y permiso. La lista se pagina (50 por defecto, 10 a 200). Solo la lista privada y la ficha muestran la dirección completa. «¿Permite medir aperturas?» indica el consentimiento del lector, nunca una apertura observada. Las fechas de alta y baja se muestran en hora de Madrid. La baja solo aparece cuando sigue vigente. Si falta la fecha original o solo se conoce la de importación, se indica «Sin fecha».
-- `/admin/complex-facts/subscribers/<id>`: datos del lector, corrección de idioma, retirar medición (el admin no puede concederla), baja e historial por envío. Las aperturas por lector solo se muestran con permiso.
+- **Subscribers** abre `/admin/subscribers` en la zona privada. Se agrupan las dos listas por dirección, con una fila por correo y 50 filas por página. Se pueden buscar correos o nombres y filtrar por publicación, estado, idioma y permiso de aperturas de Complex Facts. Cada publicación conserva sus propios estados y fechas. La baja solo aparece si sigue vigente. Las fechas se muestran en hora de Madrid y las desconocidas aparecen como «Sin fecha».
+- `/admin/subscribers/<id>` reúne los datos del blog y, si existe, la ficha de Complex Facts. El administrador puede editar el nombre del blog, cambiar el idioma de Complex Facts, retirar el permiso de medición o dar de baja al lector de Complex Facts. Solo el lector puede conceder el permiso. Las rutas antiguas de lectores remiten al mismo panel.
+- **Eliminar** permite revisar los correos seleccionados y elegir una o ambas publicaciones. La operación requiere confirmación. Cada registro conserva solo una marca de eliminación con fecha bajo su clave anterior para impedir que una importación vuelva a activarlo. Se conservan las estadísticas de envíos previos. Una nueva alta requiere confirmación. Si hay escrituras simultáneas, se muestra el resultado y se debe revisar la selección antes de reintentar.
 - `/admin/complex-facts/campaigns`: interruptor global de medición, límites explicados y tabla por envío. `/admin/complex-facts/campaigns/<id>`: aceptados por SES, medidos, aperturas únicas y totales, tasa (únicas / medidos) y fechas.
 
 Límites de la medición: solo aperturas estimadas por píxel, nunca clics. Apple Mail Privacy Protection y otros abren imágenes solos (inflan), muchos clientes las bloquean (subestiman). La tasa se calcula solo sobre lectores con permiso expreso.

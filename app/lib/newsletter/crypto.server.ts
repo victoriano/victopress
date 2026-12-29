@@ -5,6 +5,7 @@ export interface NewsletterTokenPayload {
   purpose: NewsletterTokenPurpose;
   subscriberId: string;
   campaignId?: string;
+  issuedAt?: number;
   expiresAt?: number;
 }
 
@@ -79,6 +80,7 @@ export async function createNewsletterToken(options: {
   subscriberId: string;
   campaignId?: string;
   now?: number;
+  includeIssuedAt?: boolean;
   expiresInSeconds?: number;
 }): Promise<string> {
   if (
@@ -93,6 +95,7 @@ export async function createNewsletterToken(options: {
     version: 1,
     purpose: options.purpose,
     subscriberId: options.subscriberId,
+    ...(options.includeIssuedAt ? { issuedAt: now } : {}),
     ...(options.campaignId ? { campaignId: options.campaignId } : {}),
     ...(options.expiresInSeconds
       ? { expiresAt: now + options.expiresInSeconds * 1000 }
@@ -130,6 +133,7 @@ export async function verifyNewsletterToken(options: {
         (typeof payload.campaignId !== "string" ||
           !/^[a-f0-9]{64}$/.test(payload.campaignId))) ||
       (options.purpose !== "open" && payload.campaignId !== undefined) ||
+      (payload.issuedAt !== undefined && !Number.isFinite(payload.issuedAt)) ||
       (payload.expiresAt !== undefined &&
         (typeof payload.expiresAt !== "number" || payload.expiresAt < now))
     ) {
