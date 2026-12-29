@@ -34,7 +34,9 @@ import {
 import { FakeR2Bucket } from "./subscriptions-bucket";
 
 const SECRET = "test-secret-with-at-least-32-characters!!";
+const proxySecret = "p".repeat(40);
 const vars = {
+  COMPLEX_FACTS_PROXY_SECRET: proxySecret,
   // Blog list (Resend) — fictitious values.
   RESEND_API_KEY: "re_fake_key",
   NEWSLETTER_FROM_EMAIL: "Victoriano Izquierdo <me@example.test>",
@@ -98,7 +100,9 @@ function formPost(
     params: {},
     request: new Request(`https://photos.victoriano.me${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", "cf-connecting-ip": clientIp },
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "cf-connecting-ip": clientIp,
+        "x-complex-facts-client-ip": clientIp, "x-complex-facts-proxy-key": proxySecret,
+        "x-newsletter-verified": "turnstile-v1" },
       body,
     }),
   });
@@ -110,7 +114,9 @@ function jsonPost(context: unknown, body: unknown, clientIp = ip()) {
     params: {},
     request: new Request("https://photos.victoriano.me/api/v1/complex-facts/subscribe", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "cf-connecting-ip": clientIp },
+      headers: { "Content-Type": "application/json", "cf-connecting-ip": clientIp,
+        "x-complex-facts-client-ip": clientIp, "x-complex-facts-proxy-key": proxySecret,
+        "x-newsletter-verified": "turnstile-v1" },
       body: JSON.stringify(body),
     }),
   } as never);

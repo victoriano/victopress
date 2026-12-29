@@ -3,13 +3,13 @@ import { readNewsletterEnvironment } from "./env.server";
 import { complexFactsNewsletterStorage } from "./newsletter-storage.server";
 
 /**
- * Best-effort abuse limits for the public Complex Facts endpoints. Counters
+ * Abuse limits shared by public newsletter endpoints. Counters
  * live inside the isolated list prefix (`throttle/`), one small file per
  * client key plus one global file, so they never grow per request. Client
  * keys are HMACs of the network address: no IP is stored in clear.
  *
- * The hourly counters are best effort (plain writes, bursts can overshoot
- * slightly). The monthly email budget is exact: it uses R2 conditional
+ * Per-client limits use conditional writes on R2. The global hourly email
+ * counter is best effort. The monthly email budget uses R2 conditional
  * writes (etag compare-and-swap) and fails closed when the counter cannot be
  * read or updated, so no email goes out that the budget did not record.
  */
@@ -66,17 +66,26 @@ async function hit(
 ): Promise<boolean> {
   const scoped = complexFactsNewsletterStorage(storage);
   const key = `${THROTTLE_PREFIX}/${name}.json`;
-  const current = parseCounter(await scoped.getText(key));
   const time = now.getTime();
-  const fresh = !current || time - current.windowStart >= WINDOW_MS ||
-    current.windowStart > time;
-  const counter: Counter = fresh
-    ? { version: 1, windowStart: time, count: 0 }
-    : current;
-  if (counter.count >= limit) return false;
-  counter.count += 1;
-  await scoped.put(key, JSON.stringify(counter), "application/json");
-  return true;
+  const atomic = name.startsWith("client-") && scoped.getVersionedText && scoped.putTextIfVersion;
+  // Conditional writes prevent simultaneous submissions from all taking
+  // the last available slot. The local adapter may not support versions.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const snapshot = atomic ? await scoped.getVersionedText!(key) :
+      { text: await scoped.getText(key), version: null };
+    const current = parseCounter(snapshot.text);
+    if (snapshot.text !== null && (!current || current.count < 0 || (atomic && !snapshot.version))) return false;
+    const fresh = !current || time - current.windowStart >= WINDOW_MS;
+    const counter: Counter = fresh ? { version: 1, windowStart: time, count: 0 } : current;
+    if (counter.count >= limit) return false;
+    counter.count += 1;
+    if (!atomic) {
+      await scoped.put(key, JSON.stringify(counter), "application/json");
+      return true;
+    }
+    if (await scoped.putTextIfVersion!(key, JSON.stringify(counter), snapshot.version, "application/json")) return true;
+  }
+  return false;
 }
 
 async function hmacHex(secret: string, value: string): Promise<string> {
@@ -114,10 +123,10 @@ function safeEqual(left: string, right: string): boolean {
  * shared COMPLEX_FACTS_PROXY_SECRET. Without a valid proxy key the header is
  * ignored and Cloudflare's connecting address is used.
  */
-export function complexFactsClientAddress(
+export function authenticatedReaderAddress(
   request: Request,
   proxySecret: string,
-): string {
+): string | null {
   const proxyKey = request.headers.get(PROXY_HEADER) || "";
   const forwarded = (request.headers.get(CLIENT_HEADER) || "").trim();
   if (
@@ -127,7 +136,11 @@ export function complexFactsClientAddress(
   ) {
     return forwarded;
   }
-  return request.headers.get("cf-connecting-ip") || "unknown";
+  return null;
+}
+
+export function complexFactsClientAddress(request: Request, proxySecret: string): string {
+  return authenticatedReaderAddress(request, proxySecret) || request.headers.get("cf-connecting-ip") || "unknown";
 }
 
 /** Per-client limit for public posts. Throws ComplexFactsRateLimitedError. */

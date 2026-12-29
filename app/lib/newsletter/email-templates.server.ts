@@ -95,8 +95,8 @@ export function buildConfirmationEmail(options: {
     : `Confirm your subscription to ${options.siteName}`;
   const heading = spanish ? "Confirma tu suscripción" : "Confirm your subscription";
   const body = spanish
-    ? "Haz clic en el botón para recibir por correo los próximos artículos del blog."
-    : "Click the button to receive future blog posts by email.";
+    ? "Abre el enlace y confirma en la web que quieres recibir los próximos artículos del blog."
+    : "Open the link and confirm on the website that you want to receive future blog posts.";
   const trackingDisclosure = spanish
     ? "Los envíos incluyen una medición aproximada de apertura mediante una imagen privada."
     : "Emails include approximate open detection through a private image.";

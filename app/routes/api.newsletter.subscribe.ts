@@ -6,11 +6,7 @@ import type {
 import { normalizeLocale } from "~/lib/i18n";
 import { getStorage } from "~/lib/content-engine";
 import { resolveNewsletterConfig } from "~/lib/newsletter/config.server";
-import {
-  NewsletterConfigurationError,
-  NewsletterValidationError,
-  requestNewsletterSubscription,
-} from "~/lib/newsletter/newsletter-service.server";
+import { verifyBlogSignup } from "~/lib/subscriptions/signup-verification.server";
 import { resolveComplexFactsNewsletterConfig } from "~/lib/complex-facts/newsletter.server";
 import { throttleComplexFactsRequest } from "~/lib/complex-facts/throttle.server";
 import {
@@ -40,25 +36,6 @@ export function loader() {
   );
 }
 
-function message(
-  locale: "es" | "en",
-  key: "accepted" | "invalid" | "unavailable",
-): string {
-  const messages = {
-    es: {
-      accepted: "Revisa tu correo para confirmar la suscripción.",
-      invalid: "Introduce un correo electrónico válido.",
-      unavailable: "No he podido iniciar la suscripción. Inténtalo de nuevo en unos minutos.",
-    },
-    en: {
-      accepted: "Check your inbox to confirm your subscription.",
-      invalid: "Enter a valid email address.",
-      unavailable: "I could not start the subscription. Please try again in a few minutes.",
-    },
-  } as const;
-  return messages[locale][key];
-}
-
 export async function action({ request, context }: ActionFunctionArgs) {
   if (request.method !== "POST") {
     return json(
@@ -86,15 +63,14 @@ export async function action({ request, context }: ActionFunctionArgs) {
   }
 
   const locale = normalizeLocale(formData.get("locale")) || "es";
-  if (String(formData.get("company") || "").trim()) {
+  if (["company", "website"].some(name => formData.getAll(name).some(value => String(value).trim()))) {
     return json(
-      { ok: true, message: message(locale, "accepted") },
+      { ok: true, message: SIGNUP_MESSAGES[locale].accepted },
       { status: 202, headers: responseHeaders },
     );
   }
 
-  // New two-box form (Complex Facts + blog). Without the marker or any
-  // `lists` value the request is an old blog-only form: unchanged below.
+  // Old blog-only forms must pass exactly the same checks as the two-list form.
   const lists = readSignupLists(
     formData.get(LISTS_FORM_MARKER),
     formData.getAll("lists"),
@@ -105,64 +81,37 @@ export async function action({ request, context }: ActionFunctionArgs) {
       { status: 400, headers: responseHeaders },
     );
   }
-  if (lists !== undefined) {
-    const storage = getStorage(context, request);
-    const outcome = await runListsSignup({
-      storage,
-      lists,
-      email: String(formData.get("email") || ""),
-      locale,
-      source: String(formData.get("source") || "blog-footer").slice(0, 100),
-      blogConfig: () => resolveNewsletterConfig(context, request),
-      factsConfig: () => resolveComplexFactsNewsletterConfig(context, request),
-      throttle: (factsConfig) =>
-        throttleComplexFactsRequest({
-          context,
-          request,
-          storage,
-          tokenSecret: factsConfig.tokenSecret,
-        }),
-    });
-    return json(
-      { ok: outcome.status === 202, message: SIGNUP_MESSAGES[locale][outcome.key] },
-      {
-        status: outcome.status,
-        headers: outcome.retryAfter
-          ? { ...responseHeaders, "Retry-After": outcome.retryAfter }
-          : responseHeaders,
-      },
-    );
+  if (lists?.length === 0) {
+    return json({ ok: false, message: SIGNUP_MESSAGES[locale].chooseList }, { status: 400, headers: responseHeaders });
   }
-
-  try {
-    await requestNewsletterSubscription({
-      storage: getStorage(context, request),
-      config: resolveNewsletterConfig(context, request),
-      email: String(formData.get("email") || ""),
-      locale,
-      source: String(formData.get("source") || "blog-footer"),
-    });
-    return json(
-      { ok: true, message: message(locale, "accepted") },
-      { status: 202, headers: responseHeaders },
-    );
-  } catch (error) {
-    if (error instanceof NewsletterValidationError) {
-      return json(
-        { ok: false, message: message(locale, "invalid") },
-        { status: 400, headers: responseHeaders },
-      );
-    }
-    const unavailable = error instanceof NewsletterConfigurationError;
-    console.error(
-      unavailable
-        ? "[Newsletter] Subscription requested before configuration was complete."
-        : "[Newsletter] Confirmation delivery failed.",
-      unavailable ? undefined : error,
-    );
-    return json(
-      { ok: false, message: message(locale, "unavailable") },
-      { status: 503, headers: responseHeaders },
-    );
+  const status = await verifyBlogSignup(context, request, formData.getAll("cf-turnstile-response"));
+  if (status !== 200) {
+    return json({ ok: false, message: SIGNUP_MESSAGES[locale].check }, { status, headers: responseHeaders });
   }
+  const storage = getStorage(context, request);
+  const outcome = await runListsSignup({
+    storage,
+    lists: lists ?? ["blog"],
+    email: String(formData.get("email") || ""),
+    locale,
+    source: String(formData.get("source") || "blog-footer").slice(0, 100),
+    blogConfig: () => resolveNewsletterConfig(context, request),
+    factsConfig: () => resolveComplexFactsNewsletterConfig(context, request),
+    throttle: (factsConfig) =>
+      throttleComplexFactsRequest({
+        context,
+        request,
+        storage,
+        tokenSecret: factsConfig.tokenSecret,
+      }),
+  });
+  return json(
+    { ok: outcome.status === 202, message: SIGNUP_MESSAGES[locale][outcome.key] },
+    {
+      status: outcome.status,
+      headers: outcome.retryAfter
+        ? { ...responseHeaders, "Retry-After": outcome.retryAfter }
+        : responseHeaders,
+    },
+  );
 }

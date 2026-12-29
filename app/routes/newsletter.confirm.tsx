@@ -1,70 +1,64 @@
-import { json } from "@remix-run/cloudflare";
-import type {
-  HeadersFunction,
-  LoaderFunctionArgs,
-  MetaFunction,
-} from "@remix-run/cloudflare";
-import { Link, useLoaderData } from "@remix-run/react";
-import { NewsletterStatusPage } from "~/components/NewsletterStatusPage";
+import type { ActionFunctionArgs, LoaderFunctionArgs } from "@remix-run/cloudflare";
 import { getStorage } from "~/lib/content-engine";
-import { localizedPath, normalizeLocale } from "~/lib/i18n";
-import {
-  newsletterBlogUrl,
-  resolveNewsletterConfig,
-} from "~/lib/newsletter/config.server";
+import { normalizeLocale } from "~/lib/i18n";
+import { resolveNewsletterConfig } from "~/lib/newsletter/config.server";
 import {
   confirmNewsletterToken,
+  inspectNewsletterConfirmation,
   NewsletterConfigurationError,
 } from "~/lib/newsletter/newsletter-service.server";
+import { subscriptionsStatusPage } from "~/lib/subscriptions/status-page.server";
 
-export const meta: MetaFunction = () => [
-  { title: "Newsletter — Victoriano Izquierdo" },
-  { name: "robots", content: "noindex, nofollow" },
-];
-
-export const headers: HeadersFunction = () => ({
-  "Cache-Control": "no-store, max-age=0",
-  "X-Robots-Tag": "noindex, nofollow",
-});
-
-export async function loader({ request, context }: LoaderFunctionArgs) {
-  const url = new URL(request.url);
-  const token = url.searchParams.get("token") || "";
-  const fallbackLocale = normalizeLocale(url.searchParams.get("lang")) || "es";
-
-  try {
-    const config = resolveNewsletterConfig(context, request);
-    const result = await confirmNewsletterToken({
-      storage: getStorage(context, request),
-      config,
-      token,
-    });
-    const locale = result.subscriber?.locale || fallbackLocale;
-    return json(
-      {
-        state: result.result,
-        locale,
-        blogPath: newsletterBlogUrl(config, locale),
-      },
-      { status: result.result === "invalid" ? 400 : 200 },
-    );
-  } catch (error) {
-    if (!(error instanceof NewsletterConfigurationError)) throw error;
-    return json(
-      {
-        state: "unavailable" as const,
-        locale: fallbackLocale,
-        blogPath: localizedPath(fallbackLocale, "/blog"),
-      },
-      { status: 503 },
-    );
-  }
+// Email security scanners routinely open links. A GET, HEAD or prefetch
+// must never confirm a reader. Only the explicit button POST may activate.
+export async function loader(args: LoaderFunctionArgs) {
+  return respond(args, false);
 }
 
-export default function NewsletterConfirmPage() {
-  const data = useLoaderData<typeof loader>();
-  const spanish = data.locale === "es";
+export async function action(args: ActionFunctionArgs) {
+  const { request } = args;
+  const site = request.headers.get("sec-fetch-site");
+  const origin = request.headers.get("origin");
+  if (request.method !== "POST") return new Response(null, { status: 405 });
+  if (
+    (site && site !== "same-origin" && site !== "none") ||
+    (origin && origin !== "null" && origin !== new URL(request.url).origin)
+  ) {
+    return new Response(null, { status: 403 });
+  }
+  const form = await request.formData().catch(() => null);
+  if (form?.get("intent") !== "confirm") return new Response(null, { status: 400 });
+  return respond(args, true);
+}
+
+async function respond({ request, context }: LoaderFunctionArgs | ActionFunctionArgs, commit: boolean) {
+  const url = new URL(request.url);
+  const token = url.searchParams.get("token") || "";
+  let locale = normalizeLocale(url.searchParams.get("lang")) || "es";
+  let state: "confirmed" | "pending" | "already_confirmed" | "unsubscribed" | "invalid" | "unavailable";
+  try {
+    const options = {
+      storage: getStorage(context, request),
+      config: resolveNewsletterConfig(context, request),
+      token,
+    };
+    const result = await (commit
+      ? confirmNewsletterToken(options)
+      : inspectNewsletterConfirmation(options));
+    locale = result.subscriber?.locale || locale;
+    state = result.result;
+  } catch (error) {
+    if (!(error instanceof NewsletterConfigurationError)) throw error;
+    state = "unavailable";
+  }
+  const spanish = locale === "es";
   const content = {
+    pending: {
+      title: spanish ? "Confirma tu suscripción al blog" : "Confirm your blog subscription",
+      description: spanish
+        ? "Pulsa el botón para recibir los próximos artículos. Si no lo pediste, cierra esta página."
+        : "Press the button to receive new posts. If you didn’t request this, close this page.",
+    },
     confirmed: {
       title: spanish ? "Suscripción confirmada" : "Subscription confirmed",
       description: spanish
@@ -73,9 +67,7 @@ export default function NewsletterConfirmPage() {
     },
     already_confirmed: {
       title: spanish ? "Ya estabas suscrito" : "You are already subscribed",
-      description: spanish
-        ? "No tienes que hacer nada más."
-        : "There is nothing else you need to do.",
+      description: spanish ? "No tienes que hacer nada más." : "There is nothing else you need to do.",
     },
     unsubscribed: {
       title: spanish ? "Esta suscripción está dada de baja" : "This subscription is inactive",
@@ -96,21 +88,16 @@ export default function NewsletterConfirmPage() {
         : "Please try again in a few minutes.",
     },
   } as const;
-  const selected = content[data.state];
-
-  return (
-    <NewsletterStatusPage
-      title={selected.title}
-      description={selected.description}
-      homePath={data.blogPath}
-      action={
-        <Link
-          to={data.blogPath}
-          className="inline-flex rounded bg-gray-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-gray-800 dark:bg-white dark:text-gray-950"
-        >
-          {spanish ? "Volver al blog" : "Back to the blog"}
-        </Link>
-      }
-    />
-  );
+  const selected = content[state];
+  const button = spanish ? "Confirmar suscripción" : "Confirm subscription";
+  return subscriptionsStatusPage({
+    locale,
+    title: selected.title,
+    body: selected.description,
+    status: state === "invalid" ? 400 : state === "unavailable" ? 503 : 200,
+    formHtml:
+      state === "pending"
+        ? `<form method="post"><button type="submit" name="intent" value="confirm">${button}</button></form>`
+        : undefined,
+  });
 }

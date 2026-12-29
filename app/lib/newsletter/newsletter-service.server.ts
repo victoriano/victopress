@@ -137,13 +137,13 @@ export async function requestNewsletterSubscription(options: {
   return { accepted: true, confirmationSent: true };
 }
 
-export async function confirmNewsletterToken(options: {
+export async function inspectNewsletterConfirmation(options: {
   storage: StorageAdapter;
   config: NewsletterConfig;
   token: string;
   now?: Date;
 }): Promise<{
-  result: "confirmed" | "already_confirmed" | "unsubscribed" | "invalid";
+  result: "pending" | "already_confirmed" | "unsubscribed" | "invalid";
   subscriber: NewsletterSubscriber | null;
 }> {
   requireConfiguration(options.config);
@@ -168,16 +168,28 @@ export async function confirmNewsletterToken(options: {
   if (before.status === "unsubscribed") {
     return { result: "unsubscribed", subscriber: before };
   }
+  return { result: before.status === "active" ? "already_confirmed" : "pending", subscriber: before };
+}
+
+export async function confirmNewsletterToken(
+  options: Parameters<typeof inspectNewsletterConfirmation>[0],
+): Promise<{
+  result: "confirmed" | "already_confirmed" | "unsubscribed" | "invalid";
+  subscriber: NewsletterSubscriber | null;
+}> {
+  const { result, subscriber: before } = await inspectNewsletterConfirmation(options);
+  if (result !== "pending") return { result, subscriber: before };
+  if (!before) return { result: "invalid", subscriber: null };
   const subscriber = await confirmNewsletterSubscriber({
     storage: options.storage,
-    id: payload.subscriberId,
+    id: before.id,
     requested: before,
     now: options.now,
   });
   if (!subscriber) return { result: "invalid", subscriber: null };
   if (subscriber.status === "unsubscribed") return { result: "unsubscribed", subscriber };
   return {
-    result: before.status === "active" ? "already_confirmed" : "confirmed",
+    result: "confirmed",
     subscriber,
   };
 }

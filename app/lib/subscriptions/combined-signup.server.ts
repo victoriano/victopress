@@ -79,6 +79,7 @@ export const SIGNUP_MESSAGES = {
   es: {
     accepted: "Revisa tu correo para confirmar la suscripción.",
     invalidEmail: "Introduce un correo electrónico válido.",
+    check: "No se pudo verificar la solicitud. Recarga la página e inténtalo de nuevo.",
     chooseList: "Elige al menos una lista.",
     invalidRequest: "Solicitud no válida.",
     unavailable: "No he podido iniciar la suscripción. Inténtalo de nuevo en unos minutos.",
@@ -88,6 +89,7 @@ export const SIGNUP_MESSAGES = {
   en: {
     accepted: "Check your inbox to confirm your subscription.",
     invalidEmail: "Enter a valid email address.",
+    check: "We couldn’t verify your request. Reload the page and try again.",
     chooseList: "Choose at least one list.",
     invalidRequest: "Invalid request.",
     unavailable: "I could not start the subscription. Please try again in a few minutes.",
@@ -465,8 +467,8 @@ export async function confirmCombinedToken(options: {
 
 /**
  * Route helper: runs the flow for the chosen lists and maps every outcome to
- * a status and a neutral message key. Throttling (Complex Facts per-client
- * limit) covers the Facts endpoint and all other forms requesting Facts.
+ * a status and a neutral message key. All forms share one per-client allowance,
+ * including the legacy blog-only form.
  */
 export async function runListsSignup(options: {
   storage: StorageAdapter;
@@ -476,7 +478,6 @@ export async function runListsSignup(options: {
   source: string;
   blogConfig: () => NewsletterConfig;
   factsConfig: () => ComplexFactsNewsletterConfig;
-  fromFactsEndpoint?: boolean;
   throttle: (factsConfig: ComplexFactsNewsletterConfig) => Promise<void>;
   now?: Date;
   fetchImpl?: typeof fetch;
@@ -487,16 +488,18 @@ export async function runListsSignup(options: {
   if (lists.length === 0) return { status: 400, key: "chooseList" };
 
   const blogOnly = lists.length === 1 && lists[0] === "blog";
-  const limitedConfig = !blogOnly || options.fromFactsEndpoint ? options.factsConfig() : null;
-  if (limitedConfig) {
-    try {
-      await options.throttle(limitedConfig);
-    } catch (error) {
-      if (error instanceof ComplexFactsRateLimitedError) {
-        return { status: 429, key: "limited", retryAfter: "3600" };
-      }
-      throw error;
+  const factsConfig = options.factsConfig();
+  try {
+    // If the optional Facts key is present but unusable, a blog-only
+    // request still needs a stable client limit. Never skip throttling.
+    const secret = factsConfig.tokenSecret || (blogOnly ? options.blogConfig().tokenSecret : "");
+    if (secret.length < 32) return { status: 503, key: "unavailable" };
+    await options.throttle({ ...factsConfig, tokenSecret: secret });
+  } catch (error) {
+    if (error instanceof ComplexFactsRateLimitedError) {
+      return { status: 429, key: "limited", retryAfter: "3600" };
     }
+    return { status: 503, key: "unavailable" };
   }
   if (blogOnly) {
     try {
@@ -517,7 +520,6 @@ export async function runListsSignup(options: {
     }
   }
 
-  const factsConfig = limitedConfig || options.factsConfig();
   try {
     if (lists.length === 1) {
       await requestComplexFactsSubscription({

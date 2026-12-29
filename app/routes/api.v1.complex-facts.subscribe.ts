@@ -1,3 +1,4 @@
+import { verifyBlogSignup } from "~/lib/subscriptions/signup-verification.server";
 import type { ActionFunctionArgs } from "@remix-run/cloudflare";
 import { getStorage } from "~/lib/content-engine";
 import {
@@ -63,6 +64,7 @@ export function loader() {
 export async function action({ context, request }: ActionFunctionArgs) {
   if (request.method !== "POST") return loader();
 
+  if (Number(request.headers.get("content-length")) > 16_384) return reply(413, { ok: false, message: MESSAGES.es.invalidRequest });
   let email = "";
   let honeypot = "";
   let source = "facts.victoriano.me";
@@ -85,7 +87,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     }
     lists = readSignupLists(body[LISTS_FORM_MARKER], listValues);
     email = typeof body.email === "string" ? body.email.slice(0, 320) : "";
-    honeypot = typeof body.website === "string" ? body.website : "";
+    honeypot = String(body.website || body.company || "");
     if (typeof body.source === "string" && body.source) source = body.source.slice(0, 100);
     locale = body.locale === "en" ? "en" : "es";
   } catch {
@@ -96,9 +98,13 @@ export async function action({ context, request }: ActionFunctionArgs) {
   if (lists === null) return reply(400, { ok: false, message: copy.invalidRequest });
 
   if (lists !== undefined) {
+    if (lists.includes("blog")) {
+      // Only a verified proxy may add the blog through the Facts API.
+      const status = await verifyBlogSignup(context, request, []);
+      if (status !== 200) return reply(status, { ok: false, message: SIGNUP_MESSAGES[locale].check });
+    }
     const storage = getStorage(context, request);
     const outcome = await runListsSignup({
-      fromFactsEndpoint: true,
       storage,
       lists,
       email,

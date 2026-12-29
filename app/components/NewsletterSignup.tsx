@@ -1,3 +1,4 @@
+import { signupCheckCopy, signupProof } from "~/lib/newsletter-check";
 import { useEffect, useRef, useState } from "react";
 import { useFetcher } from "@remix-run/react";
 import type { Locale } from "~/lib/i18n";
@@ -57,10 +58,15 @@ export function NewsletterSignup({
   className?: string;
 }) {
   const fetcher = useFetcher<SubscribeResponse>();
+  const checkRef = useRef<HTMLDivElement>(null);
+  const pendingRef = useRef<AbortController | null>(null);
+  useEffect(() => () => pendingRef.current?.abort(), []);
   const formRef = useRef<HTMLFormElement>(null);
   const trackedSuccessRef = useRef(false);
   const messages = copy[locale];
-  const submitting = fetcher.state !== "idle";
+  const [checking, setChecking] = useState(false);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const submitting = checking || fetcher.state !== "idle";
   const [listError, setListError] = useState(false);
 
   useEffect(() => {
@@ -104,12 +110,28 @@ export function NewsletterSignup({
           action="/api/newsletter/subscribe"
           className="max-w-xl"
           data-ph-no-capture="true"
-          onSubmit={(event) => {
-            const chosen = event.currentTarget.querySelectorAll(
-              'input[name="lists"]:checked',
-            ).length;
-            setListError(chosen === 0);
-            if (chosen === 0) event.preventDefault();
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (submitting || pendingRef.current || !checkRef.current) return;
+            const form = new FormData(event.currentTarget);
+            const empty = !form.has("lists");
+            setListError(empty);
+            setCheckFailed(false);
+            if (empty) return;
+            const controller = new AbortController();
+            pendingRef.current = controller;
+            setChecking(true);
+            try {
+              const token = await signupProof(checkRef.current, locale, controller.signal);
+              if (controller.signal.aborted) return;
+              form.set("cf-turnstile-response", token);
+              fetcher.submit(form, { method: "post", action: "/api/newsletter/subscribe" });
+            } catch {
+              if (!controller.signal.aborted) setCheckFailed(true);
+            } finally {
+              pendingRef.current = null;
+              setChecking(false);
+            }
           }}
         >
           <input type="hidden" name="locale" value={locale} />
@@ -185,7 +207,11 @@ export function NewsletterSignup({
           <p className="mt-3 text-xs leading-5 text-gray-500 dark:text-gray-400">
             {messages.privacy}
           </p>
-          {!listError && fetcher.data?.message && (
+          <div ref={checkRef} />
+          <noscript>{signupCheckCopy[locale].noScript}</noscript>
+          {checking && <p role="status">{signupCheckCopy[locale].checking}</p>}
+          {checkFailed && <p role="alert">{signupCheckCopy[locale].failed}</p>}
+          {!listError && !checkFailed && !submitting && fetcher.data?.message && (
             <p
               className={`mt-3 text-sm ${
                 fetcher.data.ok
