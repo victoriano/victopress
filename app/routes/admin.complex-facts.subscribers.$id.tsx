@@ -16,7 +16,10 @@ import {
   updateComplexFactsReader,
 } from "~/lib/complex-facts/manage.server";
 import { hasOpenTrackingConsent } from "~/lib/complex-facts/settings.server";
+import { READER_HEADERS, READER_STATUS, readerDate } from "~/lib/complex-facts/reader-admin";
 import { checkAdminAuth, requireAdminUser } from "~/utils/admin-auth";
+
+export const headers = () => READER_HEADERS;
 
 export const meta: MetaFunction = () => [
   { title: "Lector · Complex Facts - Admin" },
@@ -39,13 +42,12 @@ export async function loader({ request, context, params }: LoaderFunctionArgs) {
       username,
       reader: {
         ...complexFactsReaderRow(reader),
-        email: reader.email,
         openTrackingUpdatedAt: reader.openTrackingUpdatedAt || null,
         localeUpdatedAt: reader.localeUpdatedAt || null,
       },
       history,
     },
-    { headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" } },
+    { headers: READER_HEADERS },
   );
 }
 
@@ -84,26 +86,22 @@ export default function ComplexFactsReader() {
 
   return (
     <AdminLayout username={username || undefined}>
-      <div className="p-6 lg:p-8 max-w-5xl">
+      <div className="px-4 py-6 sm:px-6 lg:p-8 max-w-5xl">
         <p className="text-sm text-gray-500 mb-2">
           <Link className="underline" to="/admin/complex-facts/subscribers">Lectores</Link>
         </p>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">{reader.maskedEmail}</h1>
-        <details className="mt-1 text-sm text-gray-500">
-          <summary className="cursor-pointer">Mostrar dirección completa</summary>
-          <span className="select-all">{reader.email}</span>
-        </details>
+        <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white select-all [overflow-wrap:anywhere]">{reader.email}</h1>
         {actionData?.message ? <p role="status" className="mt-3 text-sm">{actionData.message}</p> : null}
 
-        <dl className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
-          <div><dt className="text-gray-500">Estado</dt><dd>{reader.status}</dd></div>
+        <dl className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm [overflow-wrap:anywhere]">
+          <div><dt className="text-gray-500">Estado</dt><dd>{READER_STATUS[reader.status]}</dd></div>
           <div><dt className="text-gray-500">Idioma</dt><dd className="uppercase">{reader.locale}</dd></div>
-          <div><dt className="text-gray-500">Aperturas</dt><dd>{reader.openTracking === "granted" ? "Con permiso" : "Sin permiso"}</dd></div>
+          <div><dt className="text-gray-500">¿Permite medir aperturas?</dt><dd>{reader.openTracking === "granted" ? "Sí" : "No"}</dd></div>
           <div><dt className="text-gray-500">Origen</dt><dd>{reader.source}</dd></div>
-          <div><dt className="text-gray-500">Alta</dt><dd>{reader.createdAt.slice(0, 10)}</dd></div>
-          <div><dt className="text-gray-500">Confirmado</dt><dd>{reader.confirmedAt?.slice(0, 10) || "No"}</dd></div>
-          <div><dt className="text-gray-500">Baja</dt><dd>{reader.unsubscribedAt?.slice(0, 10) || "No"}</dd></div>
-          <div><dt className="text-gray-500">Permiso cambiado</dt><dd>{reader.openTrackingUpdatedAt?.slice(0, 10) || "Nunca"}</dd></div>
+          <div><dt className="text-gray-500">Alta</dt><dd>{readerDate(reader.createdAt)}</dd></div>
+          <div><dt className="text-gray-500">Confirmado</dt><dd>{readerDate(reader.confirmedAt, "No")}</dd></div>
+          <div><dt className="text-gray-500">Baja</dt><dd>{reader.status === "unsubscribed" ? readerDate(reader.unsubscribedAt) : "No"}</dd></div>
+          <div><dt className="text-gray-500">Permiso cambiado</dt><dd>{readerDate(reader.openTrackingUpdatedAt, "Nunca")}</dd></div>
         </dl>
 
         <div className="mt-6 flex flex-wrap gap-3">
@@ -131,7 +129,7 @@ export default function ComplexFactsReader() {
 
         <h2 className="mt-10 mb-3 text-lg font-semibold">Historial de envíos</h2>
         <div className="bg-white dark:bg-gray-950 rounded-xl border border-gray-200 dark:border-gray-800 overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full text-sm max-sm:[&_th]:px-1.5 max-sm:[&_td]:px-1.5">
             <thead>
               <tr className="border-b border-gray-200 dark:border-gray-800 text-left text-xs uppercase text-gray-500">
                 <th className="px-4 py-3">Número</th>

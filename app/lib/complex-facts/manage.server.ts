@@ -6,7 +6,6 @@ import {
 import {
   getNewsletterSubscriber,
   listNewsletterSubscribers,
-  maskNewsletterEmail,
   normalizeNewsletterEmail,
   saveNewsletterSubscriber,
   unsubscribeNewsletterSubscriber,
@@ -193,35 +192,43 @@ export async function unsubscribeComplexFactsReader(options: {
   }) as ComplexFactsSubscriber | null;
 }
 
+/** Only for the authenticated reader list and individual reader page. */
 export interface ComplexFactsReaderRow {
   id: string;
-  maskedEmail: string;
+  email: string;
   name: string | null;
   status: "pending" | "active" | "unsubscribed";
   locale: "es" | "en";
   openTracking: ComplexFactsOpenConsent;
   source: string;
-  createdAt: string;
+  createdAt: string | null;
   confirmedAt: string | null;
   unsubscribedAt: string | null;
 }
 
 export function complexFactsReaderRow(subscriber: ComplexFactsSubscriber): ComplexFactsReaderRow {
+  // An opt-out imported without a date used the import time as a placeholder.
+  // A suppression-only record also has no known original signup date.
+  const undatedImport = subscriber.importedFrom === "substack" &&
+    subscriber.unsubscribedAt === subscriber.importedAt;
+  const suppressionOnly = subscriber.source === "substack-unsubscribed" && !subscriber.signupAt;
   return {
     id: subscriber.id,
-    maskedEmail: maskNewsletterEmail(subscriber.email),
+    email: subscriber.email,
     name: subscriber.name || null,
     status: subscriber.status,
     locale: subscriber.locale,
     openTracking: subscriber.openTracking === "granted" ? "granted" : "denied",
     source: subscriber.subscriptionSource || subscriber.source,
-    createdAt: subscriber.signupAt || subscriber.createdAt,
+    createdAt: suppressionOnly ? null : subscriber.signupAt || subscriber.createdAt,
     confirmedAt: subscriber.confirmedAt || null,
-    unsubscribedAt: subscriber.unsubscribedAt || null,
+    unsubscribedAt: subscriber.status === "unsubscribed" && !undatedImport
+      ? subscriber.unsubscribedAt || null
+      : null,
   };
 }
 
-/** Admin list: search (email or name), filters and pagination. Emails masked. */
+/** Admin only. Project just the requested page, never the full subscriber records. */
 export async function searchComplexFactsReaders(options: {
   storage: StorageAdapter;
   query?: string;

@@ -34,6 +34,8 @@ import {
   resolveComplexFactsNewsletterConfig,
 } from "~/lib/complex-facts/newsletter.server";
 import { complexFactsNewsletterStorage } from "~/lib/complex-facts/newsletter-storage.server";
+import { readerDate } from "~/lib/complex-facts/reader-admin";
+import { importComplexFactsSubscribers } from "~/lib/complex-facts/subscribers.server";
 import type { ComplexFactsSesSigner } from "~/lib/complex-facts/ses.server";
 import {
   getComplexFactsSettings,
@@ -442,7 +444,7 @@ describe("SES campaign contract", () => {
 });
 
 describe("admin helpers", () => {
-  test("search, filters, pagination and masked emails", async () => {
+  test("admin search returns complete addresses only for the selected page and filters", async () => {
     const storage = new MemoryStorage();
     for (let index = 0; index < 25; index += 1) {
       await activeReader(storage, `lector${index}@example.com`, index % 2 ? { locale: "en" } : {});
@@ -451,14 +453,67 @@ describe("admin helpers", () => {
     expect(page1.total).toBe(25);
     expect(page1.pages).toBe(3);
     expect(page1.rows).toHaveLength(10);
-    expect(page1.rows.every((row) => row.maskedEmail.includes("•"))).toBe(true);
-    expect(JSON.stringify(page1)).not.toContain("lector1@");
+    expect(page1.rows.every((row) => /^lector\d+@example\.com$/.test(row.email))).toBe(true);
+    const page2 = await searchComplexFactsReaders({ storage, pageSize: 10, page: 2 });
+    for (const row of page2.rows) expect(JSON.stringify(page1)).not.toContain(row.email);
     const english = await searchComplexFactsReaders({ storage, locale: "en", pageSize: 50 });
     expect(english.total).toBe(12);
     const one = await searchComplexFactsReaders({ storage, query: "lector7@" });
     expect(one.total).toBe(1);
+    expect(one.rows[0].email).toBe("lector7@example.com");
+    expect(JSON.stringify(one)).not.toContain("lector8@example.com");
     const none = await searchComplexFactsReaders({ storage, status: "unsubscribed" });
     expect(none.total).toBe(0);
+  });
+
+  test("admin distinguishes real opt-out dates, missing import dates and later reactivations", async () => {
+    const storage = new MemoryStorage();
+    const signup = "2024-01-03T11:00:00.000Z";
+    const optOut = "2026-07-12T22:04:59.000Z";
+    await importComplexFactsSubscribers({
+      storage,
+      subscribersCsv: "Email,Start date,Subscription source (free)\nfecha@example.com," + signup + ",substack\n",
+      unsubscribedCsv: "Email,Unsubscribed at\nfecha@example.com," + optOut + "\ndesconocida@example.com,\n",
+      now: NOW,
+    });
+    const nativeId = await activeReader(storage, "directa@example.com");
+    await unsubscribeComplexFactsReader({ storage, subscriberId: nativeId, now: NOW });
+    const undatedId = await activeReader(storage, "importada@example.com", {
+      status: "unsubscribed", source: "complexfacts.substack.com", importedFrom: "substack",
+      importedAt: NOW.toISOString(), unsubscribedAt: NOW.toISOString(),
+    });
+    const { rows } = await searchComplexFactsReaders({ storage, status: "unsubscribed" });
+    expect(rows.find(row => row.id === nativeId)?.unsubscribedAt).toBe(NOW.toISOString());
+    expect(rows.find(row => row.id === undatedId)?.unsubscribedAt).toBeNull();
+    const dated = rows.find(row => row.email === "fecha@example.com")!;
+    const missing = rows.find(row => row.email === "desconocida@example.com")!;
+    expect(dated.createdAt).toBe(signup);
+    expect(dated.unsubscribedAt).toBe(optOut);
+    expect(readerDate(dated.unsubscribedAt)).toBe("2026-07-13");
+    expect(readerDate("2026-12-29T23:10:00.000Z")).toBe("2026-12-30");
+    expect(missing.createdAt).toBeNull();
+    expect(missing.unsubscribedAt).toBeNull();
+    expect(readerDate(missing.unsubscribedAt)).toBe("Sin fecha");
+    expect(readerDate("invalid")).toBe("Sin fecha");
+    for (const status of ["active", "pending"] as const) {
+      await activeReader(storage, status + "@example.com", { status, unsubscribedAt: optOut });
+      const current = await searchComplexFactsReaders({ storage, status });
+      expect(current.rows[0].unsubscribedAt).toBeNull();
+    }
+    onlyFactsKeys(storage);
+  });
+
+  test("Substack import defaults to Spanish and a repeat import preserves an English choice", async () => {
+    const storage = new MemoryStorage();
+    const subscribersCsv = "Email,Start date,Subscription source (free)\nidioma@example.com,2024-01-03T11:00:00.000Z,substack\n";
+    await importComplexFactsSubscribers({ storage, subscribersCsv, now: NOW });
+    const { rows } = await searchComplexFactsReaders({ storage });
+    expect(rows[0].locale).toBe("es");
+    await updateComplexFactsReader({ storage, subscriberId: rows[0].id, locale: "en", now: NOW });
+    await importComplexFactsSubscribers({ storage, subscribersCsv, now: NOW });
+    const again = await searchComplexFactsReaders({ storage });
+    expect(again.rows[0].locale).toBe("en");
+    onlyFactsKeys(storage);
   });
 
   test("admin page names cannot become issue slugs", () => {

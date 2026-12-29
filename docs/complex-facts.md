@@ -196,7 +196,7 @@ Tope mensual (`COMPLEX_FACTS_LIMITS.emailsPerMonth`, `reserveComplexFactsMonthly
 
 Admin privado (`requireAdminUser`, `no-store`, `noindex`):
 
-- `/admin/complex-facts/subscribers`: buscador, filtros de estado, idioma y permiso, paginación (50 por defecto, 10 a 200), direcciones enmascaradas.
+- En `/admin/complex-facts/subscribers` se puede buscar y filtrar por estado, idioma y permiso. La lista se pagina (50 por defecto, 10 a 200). Solo la lista privada y la ficha muestran la dirección completa. «¿Permite medir aperturas?» indica el consentimiento del lector, nunca una apertura observada. Las fechas de alta y baja se muestran en hora de Madrid. La baja solo aparece cuando sigue vigente. Si falta la fecha original o solo se conoce la de importación, se indica «Sin fecha».
 - `/admin/complex-facts/subscribers/<id>`: datos del lector, corrección de idioma, retirar medición (el admin no puede concederla), baja e historial por envío. Las aperturas por lector solo se muestran con permiso.
 - `/admin/complex-facts/campaigns`: interruptor global de medición, límites explicados y tabla por envío. `/admin/complex-facts/campaigns/<id>`: aceptados por SES, medidos, aperturas únicas y totales, tasa (únicas / medidos) y fechas.
 
